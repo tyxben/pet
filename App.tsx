@@ -5,7 +5,7 @@ import { generateWalkEvent } from './services/geminiService';
 import { ProgressBar } from './components/ProgressBar';
 import { PetAvatar } from './components/PetAvatar';
 import { PET_DATA } from './petData';
-import { Footprints, MapPin, Trophy, Zap, Heart, Play, Pause, ShoppingBag, Users, Send, MessageCircle, Check, Wifi, Copy, LogOut, Info, Globe, Trash2, History, TreePine, ArrowRightLeft, Coins, Store, X, Utensils, Save, WifiOff, Map as MapIcon, Compass, Hand, Smile, Eye, Gift, CloudDrizzle, BedDouble, Shovel } from 'lucide-react';
+import { Footprints, MapPin, Trophy, Zap, Heart, Play, Pause, ShoppingBag, Users, Send, MessageCircle, Check, Wifi, Copy, LogOut, Info, Globe, Trash2, History, TreePine, ArrowRightLeft, Coins, Store, X, Utensils, Save, WifiOff, Map as MapIcon, Compass, Hand, Smile, Eye, Gift, CloudDrizzle, BedDouble, Shovel, ChevronDown, Tag, Package } from 'lucide-react';
 import Peer, { DataConnection } from 'peerjs';
 
 const INITIAL_PET: Pet = {
@@ -27,6 +27,15 @@ const BASE_LOBBY_ID = 'pawpaths-park-global-v2';
 const MAX_PEERS_PER_SHARD = 8; // Soft limit for browser stability
 const MARK_TTL_MS = 1000 * 60 * 5; // Marks last 5 minutes
 
+// Visual Floating Text Interface
+interface FloatingText {
+    id: string;
+    text: string;
+    color: string; // Tailwind class
+    x: number; // % relative to container
+    y: number; // % relative to container
+}
+
 export default function App() {
   // Game State
   const [pet, setPet] = useState<Pet>(INITIAL_PET);
@@ -38,6 +47,9 @@ export default function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [showFestivalMode, setShowFestivalMode] = useState(false); // Visual-only mode
   
+  // Visual Effects State
+  const [floatingTexts, setFloatingTexts] = useState<FloatingText[]>([]);
+
   // Multiplayer State
   const [gameMode, setGameMode] = useState<GameMode>(GameMode.LOCAL);
   const [playerId] = useState(() => Math.random().toString(36).substring(2, 9)); // Shorter ID for ease
@@ -113,6 +125,21 @@ export default function App() {
     setLogs(prev => [...prev.slice(-49), { id: Date.now().toString() + Math.random(), text, type, color }]);
   }, []);
 
+  // Spawn Floating Text Helper
+  const spawnFloatingText = useCallback((text: string, color: string) => {
+      const id = Date.now().toString() + Math.random();
+      // Randomize position slightly around center (50%, 40%)
+      const x = 50 + (Math.random() * 20 - 10);
+      const y = 40 + (Math.random() * 10 - 5);
+      
+      setFloatingTexts(prev => [...prev, { id, text, color, x, y }]);
+      
+      // Cleanup after animation
+      setTimeout(() => {
+          setFloatingTexts(prev => prev.filter(t => t.id !== id));
+      }, 1500);
+  }, []);
+
   // Auto-scroll logs
   useEffect(() => {
     if (scrollRef.current) {
@@ -182,11 +209,9 @@ export default function App() {
       if (type === InteractionType.NUZZLE) { emoji = '😻'; text = 'nuzzled'; }
       if (type === InteractionType.GIFT && giftItem) {
           // Look up food in the sender's current pet config (or search all if necessary)
-          // Simplified: Search current pet's menu first
           const currentMenu = PET_DATA[pet.type].foods;
           let itemDef = currentMenu.find(f => f.id === giftItem);
           
-          // Fallback check all menus if we are holding an item not native to our species (e.g. gifted)
           if (!itemDef) {
               for (const pType of Object.values(PetType)) {
                   const found = PET_DATA[pType].foods.find(f => f.id === giftItem);
@@ -219,6 +244,7 @@ export default function App() {
           
           broadcastMessage({ type: 'GIFT', payload: giftPayload });
           addLog(`You gifted a ${itemDef.name} to ${peers.get(selectedPeerId)?.name}!`, 'event', 'text-pink-600');
+          spawnFloatingText(`Sent Gift 🎁`, 'text-blue-500');
           setSelectedPeerId(null);
           return;
       }
@@ -254,6 +280,7 @@ export default function App() {
           
           // Small happiness boost
           setPet(p => ({...p, happiness: Math.min(100, p.happiness + 3)}));
+          spawnFloatingText(`+3 Happy`, 'text-pink-500');
       } else {
           // Not for me, update the peer who received it so we can see the emoji on them
           setPeers(prev => {
@@ -268,7 +295,7 @@ export default function App() {
               return next;
           });
       }
-  }, [peers, playerId, addLog]);
+  }, [peers, playerId, addLog, spawnFloatingText]);
 
   const handleIncomingGift = useCallback((payload: { fromId: string; toId: string; itemId: string; itemName: string; itemIcon: string }) => {
       if (payload.toId === playerId) {
@@ -283,10 +310,13 @@ export default function App() {
               happiness: Math.min(100, prev.happiness + 15)
           }));
           
+          spawnFloatingText(`+15 Happy`, 'text-pink-600');
+          spawnFloatingText(`Received ${payload.itemIcon}`, 'text-amber-500');
+
           setMyReaction({ emoji: '🎁', timestamp: Date.now() });
           setTimeout(() => setMyReaction(null), 3000);
       }
-  }, [peers, playerId, addLog]);
+  }, [peers, playerId, addLog, spawnFloatingText]);
 
   // --- MARKING LOGIC ---
   const sendMark = (type: 'PAW' | 'SMELL' | 'DIG' | 'SLEEP') => {
@@ -492,7 +522,6 @@ export default function App() {
                         id: 'sys', senderName: 'System', 
                         text: 'Zone Full! Try another.', timestamp: Date.now() 
                     }});
-                    // We could use a specific message type for FULL, but closing works too
                     setTimeout(() => conn.close(), 500);
                 });
                 return;
@@ -527,7 +556,7 @@ export default function App() {
                     peerConnections.current.forEach(c => { if (c.peer !== msg.payload.fromId) c.send(msg); });
                 } else if (msg.type === 'MARK') {
                     handleIncomingMark(msg.payload);
-                    peerConnections.current.forEach(c => { if (c.peer !== msg.payload.creatorName) c.send(msg); }); // Simple relay
+                    peerConnections.current.forEach(c => { if (c.peer !== msg.payload.creatorName) c.send(msg); }); 
                 }
             });
 
@@ -741,6 +770,7 @@ export default function App() {
             };
         });
         addLog(`Yum! ${pet.name} loved their saved ${food.name}! (+${bonusHappiness} Bonus Happiness)`, 'info', 'text-green-600 font-bold');
+        spawnFloatingText(`+${bonusHappiness} Happy`, 'text-pink-500 font-bold');
     } else {
         if (pet.xp >= food.cost) {
              setPet(prev => ({
@@ -750,6 +780,8 @@ export default function App() {
                 happiness: Math.min(100, prev.happiness + food.happiness)
             }));
              addLog(`Bought ${food.name} for ${food.cost} XP.`, 'info', 'text-green-600');
+             spawnFloatingText(`-${food.cost} XP`, 'text-red-400 text-xs');
+             spawnFloatingText(`+${food.happiness} ❤️`, 'text-pink-500');
         } else {
              addLog(`Not enough XP to buy ${food.name}!`, 'event', 'text-red-500');
         }
@@ -818,10 +850,11 @@ export default function App() {
         energy: p.maxEnergy + 10
       }));
       addLog(`🎉 LEVEL UP! Level ${newLevel}!`, 'event', 'text-purple-600 font-bold');
+      spawnFloatingText(`LEVEL UP!`, 'text-purple-600 font-bold text-lg');
       return true;
     }
     return false;
-  }, [addLog]);
+  }, [addLog, spawnFloatingText]);
 
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval>;
@@ -858,7 +891,17 @@ export default function App() {
               if (evt.eventType === 'SOCIAL' && evt.conversation) {
                 setTimeout(() => addLog(`💬 ${evt.otherWalkerName}: "${evt.conversation}"`, 'chat', 'text-blue-800 italic bg-blue-50 p-1 rounded'), 500);
               }
-              if (evt.itemFound) addLog(`🎁 Found: ${evt.itemFound}`, 'event', 'text-amber-700 font-bold');
+              if (evt.itemFound) {
+                  addLog(`🎁 Found: ${evt.itemFound}`, 'event', 'text-amber-700 font-bold');
+                  spawnFloatingText(`Found ${evt.itemFound}`, 'text-amber-600');
+              }
+              
+              // Spawn Floaties based on stats
+              if (evt.deltaEnergy > 0) spawnFloatingText(`+${evt.deltaEnergy} Energy`, 'text-yellow-600');
+              if (evt.deltaEnergy < 0) spawnFloatingText(`${evt.deltaEnergy} Energy`, 'text-red-400');
+              if (evt.deltaHappiness > 0) spawnFloatingText(`+${evt.deltaHappiness} Happy`, 'text-pink-500');
+              if (evt.deltaHappiness < 0) spawnFloatingText(`${evt.deltaHappiness} Happy`, 'text-gray-500');
+
               checkLevelUp(newPet);
               return newPet;
             });
@@ -868,12 +911,16 @@ export default function App() {
             setIsProcessingEvent(false);
           }
         } else {
-           setPet(p => { checkLevelUp(p); return p; });
+           setPet(p => { 
+               checkLevelUp(p); 
+               return p; 
+           });
+           spawnFloatingText(`+5 XP`, 'text-blue-500 text-xs');
         }
       }, GAME_TICK_MS);
     }
     return () => clearInterval(intervalId);
-  }, [isWalking, gameStarted, isProcessingEvent, pet, addLog, checkLevelUp, peers, playerId, hostDisconnected]);
+  }, [isWalking, gameStarted, isProcessingEvent, pet, addLog, checkLevelUp, peers, playerId, hostDisconnected, spawnFloatingText]);
 
   // Simulated global count logic
   const localPeerCount = Array.from(peers.values()).length + 1;
@@ -903,6 +950,10 @@ export default function App() {
   };
 
   if (!gameStarted) {
+    // Current selection config
+    const selectedConfig = PET_DATA[inputType] || PET_DATA[PetType.DOG];
+    const { Icon, colorClass, bgClass, borderClass, label, description, personality } = selectedConfig;
+
     return (
       <div className="min-h-screen flex items-center justify-center bg-secondary p-4">
         <div className="bg-white max-w-md w-full rounded-2xl shadow-2xl p-8 text-center border-b-8 border-primary overflow-y-auto max-h-[90vh]">
@@ -933,27 +984,39 @@ export default function App() {
             
             <div>
               <label className="block text-sm font-bold text-gray-700 mb-2">Choose Companion</label>
-              <div className="grid grid-cols-2 gap-2">
-                {Object.values(PET_DATA).map((config) => {
-                  const { id, label, description, Icon, colorClass, bgClass, borderClass } = config;
-                  return (
-                    <button 
-                      key={id}
-                      onClick={() => setInputType(id)}
-                      className={`p-3 rounded-xl border-2 flex flex-col transition-all text-left ${
-                        inputType === id 
-                          ? `${bgClass} ${colorClass} ${borderClass} ring-2 ring-offset-1 ring-gray-200` 
-                          : 'border-gray-100 hover:border-gray-300 text-gray-400 bg-gray-50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 mb-1">
-                          <Icon size={20}/>
-                          <span className="font-bold text-sm">{label}</span>
+              <div className="relative">
+                  <select 
+                    value={inputType}
+                    onChange={(e) => setInputType(e.target.value as PetType)}
+                    className="w-full appearance-none px-4 py-3 rounded-xl border-2 border-gray-200 bg-white focus:border-primary focus:outline-none cursor-pointer text-gray-700 font-bold"
+                  >
+                      {Object.values(PET_DATA).map((config) => (
+                          <option key={config.id} value={config.id}>
+                              {config.label}
+                          </option>
+                      ))}
+                  </select>
+                  <ChevronDown className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none" size={20} />
+              </div>
+
+              {/* Preview Card */}
+              <div className={`mt-3 p-4 rounded-xl border-2 transition-all ${bgClass} ${borderClass}`}>
+                  <div className="flex items-center gap-4">
+                      <div className={`p-3 bg-white rounded-full shadow-sm border-2 ${borderClass}`}>
+                           {Icon && <Icon size={40} className={colorClass} />}
                       </div>
-                      <p className="text-[10px] leading-tight opacity-80">{description}</p>
-                    </button>
-                  );
-                })}
+                      <div className="flex-1">
+                          <h3 className={`font-bold text-lg ${colorClass}`}>{label}</h3>
+                          <p className="text-xs text-gray-600 leading-snug">{description}</p>
+                      </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-1">
+                      {personality.map((trait: string, idx: number) => (
+                          <span key={idx} className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-white/60 text-gray-600 border border-black/5 flex items-center gap-1">
+                              <Tag size={8} /> {trait}
+                          </span>
+                      ))}
+                  </div>
               </div>
             </div>
 
@@ -1196,7 +1259,7 @@ export default function App() {
                                 >
                                     <div className="relative">
                                         <div className="w-12 h-12 bg-white/50 rounded-full flex items-center justify-center border-2 border-white/60 backdrop-blur-sm group-hover:border-primary group-hover:bg-white transition-colors">
-                                            <PeerIcon size={20} className={peerConfig.colorClass}/>
+                                            {PeerIcon && <PeerIcon size={20} className={peerConfig.colorClass}/>}
                                         </div>
                                         {/* Interaction Reaction */}
                                         {peer.lastInteraction && (Date.now() - peer.lastInteraction.timestamp < 3000) && (
@@ -1215,6 +1278,19 @@ export default function App() {
                     })}
                 </div>
             </div>
+
+             {/* Floating Text Layer */}
+             <div className="absolute inset-0 pointer-events-none z-30">
+                 {floatingTexts.map(ft => (
+                     <div 
+                        key={ft.id} 
+                        className={`absolute font-bold text-lg animate-float-up ${ft.color}`}
+                        style={{ left: `${ft.x}%`, top: `${ft.y}%` }}
+                     >
+                         {ft.text}
+                     </div>
+                 ))}
+             </div>
 
              {/* Central Avatar */}
              <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10">
@@ -1257,9 +1333,14 @@ export default function App() {
                 
                 <button 
                     onClick={() => setShowShop(true)}
-                    className="p-3 bg-white text-orange-500 rounded-full shadow-lg hover:bg-orange-50 transition active:scale-95"
+                    className="p-3 bg-white text-orange-500 rounded-full shadow-lg hover:bg-orange-50 transition active:scale-95 relative"
                 >
                     <ShoppingBag size={24} />
+                    {pet.items.length > 0 && (
+                        <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] w-4 h-4 rounded-full flex items-center justify-center font-bold">
+                            {pet.items.length}
+                        </span>
+                    )}
                 </button>
 
                 <button 
@@ -1401,48 +1482,86 @@ export default function App() {
                         <span className="font-bold text-purple-700 flex items-center gap-1"><Coins size={16}/> {pet.xp} XP</span>
                     </div>
 
-                    <div className="space-y-2">
-                        {PET_DATA[pet.type]?.foods.map(food => {
-                            const ownedCount = pet.items.filter(i => i.toLowerCase() === food.id.toLowerCase()).length;
-                            return (
-                                <div key={food.id} className="flex items-center justify-between p-3 border border-gray-100 rounded-xl hover:border-orange-200 transition-colors">
-                                    <div className="flex items-center gap-3">
-                                        <div className="text-2xl">{food.icon}</div>
-                                        <div>
-                                            <div className="font-bold text-sm text-gray-800">{food.name}</div>
-                                            <div className="text-xs text-gray-500 flex gap-2">
-                                                <span className="flex items-center gap-0.5"><Zap size={10}/> +{food.energy}</span>
-                                                <span className="flex items-center gap-0.5"><Heart size={10}/> +{food.happiness}</span>
+                    <div className="mb-4">
+                        <h3 className="text-sm font-bold text-gray-700 mb-2 flex gap-1 items-center"><Utensils size={14}/> Favorites</h3>
+                        <div className="space-y-2">
+                            {PET_DATA[pet.type]?.foods.map(food => {
+                                const ownedCount = pet.items.filter(i => i.toLowerCase() === food.id.toLowerCase()).length;
+                                return (
+                                    <div key={food.id} className="flex items-center justify-between p-3 border border-gray-100 rounded-xl hover:border-orange-200 transition-colors">
+                                        <div className="flex items-center gap-3">
+                                            <div className="text-2xl">{food.icon}</div>
+                                            <div>
+                                                <div className="font-bold text-sm text-gray-800">{food.name}</div>
+                                                <div className="text-xs text-gray-500 flex gap-2">
+                                                    <span className="flex items-center gap-0.5"><Zap size={10}/> +{food.energy}</span>
+                                                    <span className="flex items-center gap-0.5"><Heart size={10}/> +{food.happiness}</span>
+                                                </div>
                                             </div>
                                         </div>
+                                        <button 
+                                            onClick={() => handleFeed(food)}
+                                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-transform active:scale-95 ${
+                                                ownedCount > 0 
+                                                ? 'bg-green-100 text-green-700 hover:bg-green-200' 
+                                                : pet.xp >= food.cost 
+                                                    ? 'bg-orange-100 text-orange-700 hover:bg-orange-200' 
+                                                    : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                            }`}
+                                            disabled={ownedCount === 0 && pet.xp < food.cost}
+                                        >
+                                            {ownedCount > 0 ? (
+                                                <span className="flex flex-col items-center">
+                                                    <span>Feed</span>
+                                                    <span className="text-[9px] opacity-70">Own: {ownedCount}</span>
+                                                </span>
+                                            ) : (
+                                                <span className="flex flex-col items-center">
+                                                    <span>Buy</span>
+                                                    <span className="text-[9px] opacity-70">{food.cost > 0 ? `${food.cost} XP` : 'Free'}</span>
+                                                </span>
+                                            )}
+                                        </button>
                                     </div>
-                                    <button 
-                                        onClick={() => handleFeed(food)}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-transform active:scale-95 ${
-                                            ownedCount > 0 
-                                            ? 'bg-green-100 text-green-700 hover:bg-green-200' 
-                                            : pet.xp >= food.cost 
-                                                ? 'bg-orange-100 text-orange-700 hover:bg-orange-200' 
-                                                : 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                        }`}
-                                        disabled={ownedCount === 0 && pet.xp < food.cost}
-                                    >
-                                        {ownedCount > 0 ? (
-                                            <span className="flex flex-col items-center">
-                                                <span>Feed (+Bonus)</span>
-                                                <span className="text-[9px] opacity-70">Own: {ownedCount}</span>
-                                            </span>
-                                        ) : (
-                                            <span className="flex flex-col items-center">
-                                                <span>Buy</span>
-                                                <span className="text-[9px] opacity-70">{food.cost > 0 ? `${food.cost} XP` : 'Free'}</span>
-                                            </span>
-                                        )}
-                                    </button>
-                                </div>
-                            );
-                        })}
+                                );
+                            })}
+                        </div>
                     </div>
+                    
+                    {/* Inventory Section */}
+                    {pet.items.length > 0 && (
+                        <div>
+                            <h3 className="text-sm font-bold text-gray-700 mb-2 flex gap-1 items-center"><Package size={14}/> Your Backpack</h3>
+                            <div className="grid grid-cols-4 gap-2">
+                                {Array.from(new Set(pet.items)).map(itemId => {
+                                    // Count
+                                    const count = pet.items.filter(i => i === itemId).length;
+                                    
+                                    // Find def
+                                    let itemDef = PET_DATA[pet.type].foods.find(f => f.id === itemId);
+                                    if (!itemDef) {
+                                         for(const t of Object.values(PetType)) {
+                                             itemDef = PET_DATA[t].foods.find(f => f.id === itemId);
+                                             if(itemDef) break;
+                                         }
+                                    }
+                                    if (!itemDef) itemDef = { id: itemId, name: itemId, cost: 0, energy: 5, happiness: 5, icon: '📦' };
+                                    
+                                    return (
+                                        <button 
+                                            key={itemId}
+                                            onClick={() => handleFeed(itemDef!)}
+                                            className="p-2 border border-gray-100 rounded-lg flex flex-col items-center gap-1 hover:bg-gray-50 active:scale-95 transition"
+                                        >
+                                            <span className="text-2xl">{itemDef.icon}</span>
+                                            <span className="text-[10px] font-bold text-gray-500 truncate w-full text-center">{itemDef.name}</span>
+                                            <span className="text-[9px] bg-gray-200 px-1.5 rounded-full text-gray-600">x{count}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
                 </div>
             </div>
         )}

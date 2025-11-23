@@ -51,6 +51,27 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
   const realPeer = nearbyPeers.find(p => p.isWalking);
   const forceSocial = realPeer && Math.random() < 0.6; // 60% chance to meet a real peer if available
 
+  // 1. Hybrid Event Logic (Local Config)
+  // If we aren't forced into a social interaction with a real player, 
+  // we have a 50% chance to pick a pre-written event from the config.
+  // This saves API tokens and allows for specific character moments.
+  const config = PET_DATA[pet.type];
+  if (!forceSocial && config && config.randomEvents && config.randomEvents.length > 0 && Math.random() < 0.5) {
+      const randomIndex = Math.floor(Math.random() * config.randomEvents.length);
+      const localEvent = config.randomEvents[randomIndex];
+      
+      return {
+          eventType: localEvent.eventType,
+          message: localEvent.message.replace(/{name}/g, pet.name),
+          deltaEnergy: localEvent.deltaEnergy,
+          deltaHappiness: localEvent.deltaHappiness,
+          itemFound: localEvent.itemFound || null,
+          otherWalkerName: null,
+          conversation: null
+      };
+  }
+
+  // 2. Fallback to Simple Flavor if no API Key
   if (!apiKey) {
     return {
       eventType: 'FLAVOR',
@@ -60,8 +81,7 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
     };
   }
 
-  // Get configuration to guide generation
-  const config = PET_DATA[pet.type];
+  // 3. API Generation
   const preferredFoods = config ? config.foods.map(f => f.id).join(', ') : 'treats';
   const traits = config ? config.personality.join(', ') : 'cute';
 

@@ -27,17 +27,27 @@ export interface FoodItem {
   icon: string;
 }
 
+export interface LocalEvent {
+  message: string;
+  deltaEnergy: number;
+  deltaHappiness: number;
+  itemFound?: string;
+  eventType: 'FLAVOR' | 'ITEM' | 'SOCIAL' | 'DANGER';
+}
+
 // Configuration interface for a Pet Species
 export interface PetConfig {
   id: PetType;
   label: string; // Display name
-  description: string; // New: Flavor text for selection screen
-  personality: string[]; // New: Traits for AI generation
-  Icon: any;     // Lucide Icon Component
+  description: string; // Flavor text for selection screen
+  personality: string[]; // Traits for AI generation
+  iconName?: string; // String reference for raw config
+  Icon?: any;     // Lucide Icon Component (Hydrated)
   colorClass: string; // Tailwind text color class for the avatar
   bgClass: string;    // Tailwind bg class for selection/cards
   borderClass: string; // Tailwind border class
   foods: FoodItem[];
+  randomEvents?: LocalEvent[]; // Pre-defined events for hybrid generation
 }
 
 export interface Pet {
