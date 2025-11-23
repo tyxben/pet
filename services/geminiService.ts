@@ -1,0 +1,131 @@
+
+import { GoogleGenAI, Type } from "@google/genai";
+import { Pet, RemotePeer } from '../types';
+import { PET_DATA } from '../petData';
+
+const apiKey = process.env.API_KEY || ''; 
+const ai = new GoogleGenAI({ apiKey });
+
+// Schema for the generated event
+const eventSchema = {
+  type: Type.OBJECT,
+  properties: {
+    eventType: {
+      type: Type.STRING,
+      enum: ['FLAVOR', 'ITEM', 'SOCIAL', 'DANGER'],
+      description: "The category of the event."
+    },
+    message: {
+      type: Type.STRING,
+      description: "A short, engaging 1-sentence description of what happened. Use emojis."
+    },
+    deltaEnergy: {
+      type: Type.INTEGER,
+      description: "Change in energy (-10 to 10). Negative for tiring events, positive for resting/snacks."
+    },
+    deltaHappiness: {
+      type: Type.INTEGER,
+      description: "Change in happiness (-5 to 15)."
+    },
+    itemFound: {
+      type: Type.STRING,
+      description: "Name of an item found, if any. Null if none.",
+      nullable: true
+    },
+    otherWalkerName: {
+      type: Type.STRING,
+      description: "Name of the other person/pet met, if SOCIAL event. Null otherwise.",
+      nullable: true
+    },
+    conversation: {
+      type: Type.STRING,
+      description: "A short greeting from the other walker, if SOCIAL event. Null otherwise.",
+      nullable: true
+    }
+  },
+  required: ["eventType", "message", "deltaEnergy", "deltaHappiness"],
+};
+
+export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []): Promise<any> => {
+  // If we have real peers online, we prioritize a social event with them
+  const realPeer = nearbyPeers.find(p => p.isWalking);
+  const forceSocial = realPeer && Math.random() < 0.6; // 60% chance to meet a real peer if available
+
+  if (!apiKey) {
+    return {
+      eventType: 'FLAVOR',
+      message: `${pet.name} sniffs a flower enthusiastically. 🌸`,
+      deltaEnergy: -2,
+      deltaHappiness: 5
+    };
+  }
+
+  // Get configuration to guide generation
+  const config = PET_DATA[pet.type];
+  const preferredFoods = config ? config.foods.map(f => f.id).join(', ') : 'treats';
+  const traits = config ? config.personality.join(', ') : 'cute';
+
+  try {
+    let prompt = '';
+
+    if (forceSocial && realPeer) {
+      const peerConfig = PET_DATA[realPeer.petType];
+      const peerTraits = peerConfig ? peerConfig.personality.join(', ') : 'friendly';
+      
+      prompt = `
+        Generate a SOCIAL event for a virtual pet game.
+        My pet: ${pet.name} (Type: ${pet.type}, Traits: ${traits}).
+        Other walker: ${realPeer.name} (Type: ${realPeer.petType}, Traits: ${peerTraits}).
+        
+        They just met on the walk!
+        Describe the interaction briefly, taking their personalities into account.
+        Generate a short greeting that ${realPeer.name} says to ${pet.name}.
+        
+        Output JSON only.
+        eventType MUST be 'SOCIAL'.
+        otherWalkerName MUST be '${realPeer.name}'.
+      `;
+    } else {
+      prompt = `
+        Generate a random short event for a virtual pet walking game.
+        The pet is a ${pet.type} named ${pet.name}.
+        Personality Traits: ${traits}.
+        Current context: Walking in a peaceful neighborhood or park.
+        
+        Event Guidelines:
+        - 40% chance of FLAVOR (cute behavior based on personality, weather).
+        - 30% chance of SOCIAL (meeting a random generated NPC neighbor).
+        - 20% chance of ITEM (finding small treasures OR snacks).
+        - 10% chance of DANGER (stepped in mud, loud noise, -Happiness).
+        
+        Important: 
+        - If finding an item, prioritize items that a ${pet.type} likes: [${preferredFoods}].
+        - Use simple, lowercase IDs for items found if possible (e.g. use 'bone' not 'Old Bone' so it matches inventory).
+        - If SOCIAL, make up a funny or cute name for the neighbor and their pet, and a short greeting line.
+        Keep descriptions short (under 15 words) and match the pet's personality.
+      `;
+    }
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: eventSchema,
+      },
+    });
+
+    if (response.text) {
+      return JSON.parse(response.text);
+    }
+    throw new Error("No text in response");
+  } catch (error) {
+    console.error("Gemini generation failed:", error);
+    return {
+      eventType: 'FLAVOR',
+      message: `${pet.name} looks around curiously.`,
+      deltaEnergy: -1,
+      deltaHappiness: 1
+    };
+  }
+};
