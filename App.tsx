@@ -1,11 +1,11 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Pet, PetType, EventType, LogEntry, RemotePeer, NetworkMessage, ChatMessage, GameMode, InteractionType, GroundMark, FoodItem } from './types';
-import { generateWalkEvent } from './services/geminiService';
+import { Pet, PetType, EventType, LogEntry, RemotePeer, NetworkMessage, ChatMessage, GameMode, InteractionType, GroundMark, FoodItem, WorldState } from './types';
+import { generateWalkEvent, chatWithPet } from './services/geminiService';
 import { ProgressBar } from './components/ProgressBar';
 import { PetAvatar } from './components/PetAvatar';
 import { PET_DATA } from './petData';
-import { Footprints, MapPin, Trophy, Zap, Heart, Play, Pause, ShoppingBag, Users, Send, MessageCircle, Check, Wifi, Copy, LogOut, Info, Globe, Trash2, History, TreePine, ArrowRightLeft, Coins, Store, X, Utensils, Save, WifiOff, Map as MapIcon, Compass, Hand, Smile, Eye, Gift, CloudDrizzle, BedDouble, Shovel, ChevronDown, Tag, Package } from 'lucide-react';
+import { Footprints, MapPin, Trophy, Zap, Heart, Play, Pause, ShoppingBag, Users, Send, MessageCircle, Check, Wifi, Copy, LogOut, Info, Globe, Trash2, History, TreePine, ArrowRightLeft, Coins, Store, X, Utensils, Save, WifiOff, Map as MapIcon, Compass, Hand, Smile, Eye, Gift, CloudDrizzle, BedDouble, Shovel, ChevronDown, Tag, Package, Moon, Sun, Cloud, Stars } from 'lucide-react';
 import Peer, { DataConnection } from 'peerjs';
 
 const INITIAL_PET: Pet = {
@@ -47,6 +47,9 @@ export default function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [showFestivalMode, setShowFestivalMode] = useState(false); // Visual-only mode
   
+  // World State
+  const [worldState, setWorldState] = useState<WorldState>({ timeOfDay: 'DAY', weather: 'CLEAR' });
+  
   // Visual Effects State
   const [floatingTexts, setFloatingTexts] = useState<FloatingText[]>([]);
 
@@ -86,6 +89,41 @@ export default function App() {
   const [savedRooms, setSavedRooms] = useState<string[]>([]);
   const [hasCopiedId, setHasCopiedId] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // --- ENVIRONMENT ENGINE ---
+  useEffect(() => {
+    const updateWorld = () => {
+        const hour = new Date().getHours();
+        let time: WorldState['timeOfDay'] = 'DAY';
+        if (hour >= 5 && hour < 11) time = 'MORNING';
+        else if (hour >= 11 && hour < 17) time = 'DAY';
+        else if (hour >= 17 && hour < 20) time = 'DUSK';
+        else time = 'NIGHT';
+
+        // Weather logic (Simple random for now, could be API based)
+        // 10% chance of rain if it's not random already set to prevent flickering
+        // Ideally this should be synced across peers, but local visual flavor is fine for now
+        setWorldState(prev => {
+            if (prev.timeOfDay !== time) return { ...prev, timeOfDay: time };
+            return prev;
+        });
+    };
+    
+    updateWorld();
+    const timer = setInterval(updateWorld, 60000); // Check every minute
+    return () => clearInterval(timer);
+  }, []);
+
+  const getWorldTheme = () => {
+      switch (worldState.timeOfDay) {
+          case 'MORNING': return 'from-orange-100 to-sky-200';
+          case 'DAY': return 'from-sky-200 to-green-100';
+          case 'DUSK': return 'from-indigo-200 to-orange-100';
+          case 'NIGHT': return 'from-slate-900 via-purple-900 to-slate-800 text-white'; // Dark mode
+      }
+  };
+
+  const isNight = worldState.timeOfDay === 'NIGHT';
 
   // Load Save Data & History
   useEffect(() => {
@@ -695,7 +733,7 @@ export default function App() {
   }, [gameStarted, gameMode, playerId, pet, isWalking, currentShard, myReaction]);
 
 
-  const handleSendMessage = (e?: React.FormEvent) => {
+  const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!chatInput.trim()) return;
     
@@ -728,6 +766,47 @@ export default function App() {
         }
     }
     
+    // Check for Pet Chat (Talk to my pet)
+    if (chatInput.toLowerCase().includes(`@${pet.name.toLowerCase()}`)) {
+        const userMsg = chatInput;
+        // Display user msg first
+        addLog(`[Me]: ${userMsg}`, 'chat', 'text-dark font-medium bg-gray-100 p-1 rounded-lg w-fit ml-auto');
+        setChatInput('');
+
+        // Call AI
+        try {
+            const reply = await chatWithPet(pet, userMsg);
+            
+            // Broadcast pet's reply
+            const petMsg: ChatMessage = {
+                id: Date.now().toString(),
+                senderId: playerId,
+                senderName: `${pet.name} 🐾`,
+                text: reply,
+                timestamp: Date.now()
+            };
+            
+            // Send to network
+            const lobbyId = `${BASE_LOBBY_ID}-shard-${currentShard}`;
+            const isHost = (gameMode === GameMode.ONLINE_HOST) || 
+                           (gameMode === GameMode.PUBLIC_LOBBY && peerInstance.current?.id === lobbyId);
+
+            if (gameMode === GameMode.LOCAL && channelRef.current) {
+                channelRef.current.postMessage({ type: 'CHAT', payload: petMsg });
+            } else if (gameMode === GameMode.ONLINE_SERVER && wsRef.current) {
+                wsRef.current.send(JSON.stringify({ type: 'CHAT', payload: petMsg }));
+            } else if (isHost) {
+                peerConnections.current.forEach(c => { if(c.open) c.send({ type: 'CHAT', payload: petMsg }); });
+            } else if (hostConnection.current?.open) {
+                hostConnection.current.send({ type: 'CHAT', payload: petMsg });
+            }
+            // Add local log
+            addLog(`[${pet.name} 🐾]: ${reply}`, 'chat', 'text-amber-700 font-bold bg-amber-50 p-1 rounded-lg w-fit');
+
+        } catch(e) { console.error(e); }
+        return;
+    }
+
     const msg: ChatMessage = {
       id: Date.now().toString(),
       senderId: playerId,
@@ -948,6 +1027,43 @@ export default function App() {
       }
       return <div className="absolute inset-0 pointer-events-none overflow-hidden">{ghosts}</div>;
   };
+  
+  // Render Sky Elements (Sun/Moon/Stars/Rain)
+  const renderSky = () => {
+      const isNight = worldState.timeOfDay === 'NIGHT';
+      const isMorning = worldState.timeOfDay === 'MORNING';
+      const isRain = worldState.weather === 'RAIN';
+      
+      return (
+          <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden">
+               {/* Celestial Bodies */}
+               <div className={`absolute top-10 right-10 transition-all duration-[3000ms] ${isNight ? 'opacity-100' : 'opacity-0'}`}>
+                   <Moon className="text-yellow-100" size={64} fill="currentColor"/>
+               </div>
+               <div className={`absolute top-10 left-10 transition-all duration-[3000ms] ${!isNight ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-20'}`}>
+                   <Sun className={`${isMorning ? 'text-orange-300' : 'text-yellow-400'}`} size={80} fill="currentColor"/>
+               </div>
+
+               {/* Stars */}
+               {isNight && Array.from({length: 20}).map((_, i) => (
+                   <div key={i} className="star animate-twinkle" style={{
+                       top: `${Math.random() * 50}%`, left: `${Math.random() * 100}%`,
+                       width: `${Math.random() * 3}px`, height: `${Math.random() * 3}px`,
+                       animationDelay: `${Math.random() * 2}s`
+                   }}></div>
+               ))}
+
+               {/* Rain */}
+               {isRain && Array.from({length: 40}).map((_, i) => (
+                   <div key={`rain-${i}`} className="absolute w-[1px] h-4 bg-blue-300/50 animate-rain" style={{
+                       left: `${Math.random() * 100}%`,
+                       animationDuration: `${0.5 + Math.random() * 0.5}s`,
+                       animationDelay: `${Math.random()}s`
+                   }}></div>
+               ))}
+          </div>
+      );
+  };
 
   if (!gameStarted) {
     // Current selection config
@@ -1160,9 +1276,9 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-secondary flex flex-col max-w-md mx-auto shadow-2xl overflow-hidden relative">
+    <div className={`min-h-screen flex flex-col max-w-md mx-auto shadow-2xl overflow-hidden relative transition-colors duration-[2000ms] bg-gradient-to-b ${getWorldTheme()}`}>
         {/* Header */}
-        <header className="bg-white p-3 shadow-sm z-10 flex justify-between items-center">
+        <header className="bg-white/90 backdrop-blur p-3 shadow-sm z-10 flex justify-between items-center">
             <div className="flex items-center gap-2">
                 <MapPin className="text-accent" size={20} />
                 <div className="flex flex-col">
@@ -1224,17 +1340,15 @@ export default function App() {
         </header>
 
         {/* Main Game Area */}
-        <main className="flex-1 relative overflow-hidden bg-gradient-to-b from-sky-100 to-green-50">
-             <div className="absolute inset-0 opacity-20 pointer-events-none">
-                 <div className="absolute top-10 left-10 w-16 h-16 bg-white rounded-full blur-xl"></div>
-                 <div className="absolute top-20 right-20 w-24 h-24 bg-white rounded-full blur-xl"></div>
-             </div>
+        <main className="flex-1 relative overflow-hidden">
              
+             {renderSky()}
+
              {/* Crowd Mode Visuals */}
              {showFestivalMode && renderGhosts()}
              
              {/* Ground Marks Layer */}
-             <div className="absolute inset-0 pointer-events-none overflow-hidden">
+             <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
                  {groundMarks.map(mark => (
                      <div key={mark.id} className="absolute text-gray-400/50 transition-opacity duration-1000" 
                           style={{ left: `${mark.x}%`, top: `${mark.y}%`, fontSize: '1.5rem' }}>
@@ -1247,7 +1361,7 @@ export default function App() {
              </div>
 
              {/* Real Peers */}
-            <div className="absolute top-4 w-full px-4 z-0">
+            <div className="absolute top-4 w-full px-4 z-10">
                 <div className="flex flex-wrap gap-4 justify-center opacity-80">
                     {(Array.from(peers.values()) as RemotePeer[]).map((peer) => {
                         const peerConfig = getPeerIconConfig(peer.petType);
@@ -1293,21 +1407,24 @@ export default function App() {
              </div>
 
              {/* Central Avatar */}
-             <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10">
+             <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-20">
                 {myReaction && (
                      <div className="absolute -top-12 text-4xl animate-bounce transition-all">
                          {myReaction.emoji}
                      </div>
                 )}
-                <PetAvatar type={pet.type} isWalking={isWalking} />
+                {/* Halo for Night Mode */}
+                <div className={`relative ${isNight ? 'drop-shadow-[0_0_15px_rgba(255,255,255,0.3)]' : ''}`}>
+                    <PetAvatar type={pet.type} isWalking={isWalking} />
+                </div>
                 <div className="mt-4 text-center">
-                    <h2 className="text-2xl font-bold text-dark">{pet.name}</h2>
-                    <p className="text-sm text-gray-500 font-medium">Level {pet.level} {PET_DATA[pet.type]?.label}</p>
+                    <h2 className={`text-2xl font-bold ${isNight ? 'text-white' : 'text-dark'}`}>{pet.name}</h2>
+                    <p className={`text-sm font-medium ${isNight ? 'text-blue-200' : 'text-gray-500'}`}>Level {pet.level} {PET_DATA[pet.type]?.label}</p>
                 </div>
              </div>
 
              {/* Action Bar */}
-             <div className="absolute bottom-24 left-0 right-0 flex justify-center gap-4 px-6 items-end">
+             <div className="absolute bottom-24 left-0 right-0 flex justify-center gap-4 px-6 items-end z-20">
                 <button 
                     onClick={() => setShowMarkMenu(!showMarkMenu)}
                     className={`p-3 rounded-full shadow-lg transition active:scale-95 border-2 ${showMarkMenu ? 'bg-amber-100 border-amber-400 text-amber-700' : 'bg-white border-white text-gray-400'}`}
@@ -1351,7 +1468,7 @@ export default function App() {
                 </button>
              </div>
 
-             <div className="absolute bottom-0 w-full bg-white/90 backdrop-blur p-4 pb-6 rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.05)] border-t border-white">
+             <div className="absolute bottom-0 w-full bg-white/90 backdrop-blur p-4 pb-6 rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.05)] border-t border-white z-20">
                 <div className="flex gap-4">
                     <div className="flex-1">
                         <ProgressBar 
@@ -1443,7 +1560,7 @@ export default function App() {
         )}
 
         {showChat && (
-            <div className="absolute top-16 right-4 w-64 h-48 bg-white/90 backdrop-blur shadow-xl rounded-xl flex flex-col border border-gray-100 z-20">
+            <div className="absolute top-16 right-4 w-64 h-48 bg-white/90 backdrop-blur shadow-xl rounded-xl flex flex-col border border-gray-100 z-30">
                 <div className="flex-1 p-2 overflow-y-auto text-xs space-y-2" ref={scrollRef}>
                     {logs.length === 0 && <p className="text-gray-400 text-center mt-4 italic">No events yet...</p>}
                     {logs.map((log) => (
@@ -1459,7 +1576,7 @@ export default function App() {
                         type="text" 
                         value={chatInput}
                         onChange={(e) => setChatInput(e.target.value)}
-                        placeholder="Say hello... (/w ID msg)"
+                        placeholder={`Chat or @${pet.name}...`}
                         className="flex-1 px-2 py-1 text-xs rounded bg-gray-50 border border-gray-200 focus:outline-blue-400"
                     />
                     <button type="submit" className="p-1.5 bg-blue-500 text-white rounded hover:bg-blue-600">
@@ -1630,6 +1747,7 @@ export default function App() {
                                 <li><strong>Mark Territory:</strong> Use the <MapIcon size={10} className="inline"/> icon to leave paw prints or smells for others to find!</li>
                                 <li><strong>Gifting:</strong> Click on another pet to send them items from your inventory.</li>
                                 <li><strong>Interactions:</strong> Wave, Play, or Nuzzle with other pets to spread happiness.</li>
+                                <li><strong>Talk to Pet:</strong> Type <code>@Name Hello</code> in chat to talk to your pet!</li>
                             </ul>
                         </section>
                     </div>

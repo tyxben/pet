@@ -46,6 +46,40 @@ const eventSchema = {
   required: ["eventType", "message", "deltaEnergy", "deltaHappiness"],
 };
 
+export const chatWithPet = async (pet: Pet, userMessage: string): Promise<string> => {
+    if (!apiKey) return "...";
+
+    const config = PET_DATA[pet.type];
+    const traits = config ? config.personality.join(', ') : 'cute';
+    const foods = config ? config.foods.map(f => f.name).join(', ') : 'treats';
+
+    const prompt = `
+        You are roleplaying as a virtual pet in a game.
+        Your name is ${pet.name}.
+        You are a ${pet.type}.
+        Your personality traits are: ${traits}.
+        You love eating: ${foods}.
+        Your owner just said: "${userMessage}".
+
+        Reply to your owner.
+        - Keep it short (under 20 words).
+        - Be in character.
+        - Use cute emojis.
+        - If you are a dog, bark/woof. If cat, meow, etc.
+    `;
+
+    try {
+        const response = await ai.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: prompt,
+        });
+        return response.text.trim();
+    } catch (e) {
+        console.error("Pet chat failed", e);
+        return `${pet.name} tilts their head confusedly.`;
+    }
+};
+
 export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []): Promise<any> => {
   // If we have real peers online, we prioritize a social event with them
   const realPeer = nearbyPeers.find(p => p.isWalking);

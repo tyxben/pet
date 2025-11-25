@@ -128,6 +128,11 @@ export interface GroundMark {
   creatorName: string;
 }
 
+export interface WorldState {
+    timeOfDay: 'MORNING' | 'DAY' | 'DUSK' | 'NIGHT';
+    weather: 'CLEAR' | 'RAIN' | 'CLOUDY';
+}
+
 // Payload types for P2P
 export type NetworkMessage = 
   | { type: 'HEARTBEAT'; payload: RemotePeer } 
