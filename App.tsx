@@ -1,18 +1,21 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Pet, PetType, EventType, LogEntry, RemotePeer, NetworkMessage, ChatMessage, GameMode, InteractionType, GroundMark, FoodItem } from './types';
+import { Pet, PetType, LogEntry, RemotePeer, NetworkMessage, ChatMessage, GameMode, InteractionType, GroundMark, FoodItem } from './types';
 import { generateWalkEvent, chatWithPet } from './services/geminiService';
-import { ProgressBar } from './components/ProgressBar';
 import { PetAvatar } from './components/PetAvatar';
 import { PET_DATA } from './petData';
-import { Footprints, MapPin, Trophy, Zap, Heart, Play, Pause, ShoppingBag, Send, MessageCircle, WifiOff, LogOut, Info, Map as MapIcon, Compass, Hand, Smile, Eye, Gift, CloudDrizzle, BedDouble, Shovel, Utensils, Users, X, Coins } from 'lucide-react';
+import { Hand, Smile, Eye, Gift, Play, Send, WifiOff, X, Map as MapIcon, Info, Utensils, Users, Trash2, History, Heart } from 'lucide-react';
 import Peer, { DataConnection } from 'peerjs';
 
-// NEW COMPONENTS & HOOKS
+// MODULAR COMPONENTS & HOOKS
 import { useEnvironment } from './hooks/useEnvironment';
 import { WorldBackground } from './components/WorldBackground';
 import { StartScreen } from './components/StartScreen';
 import { ShopModal } from './components/ShopModal';
+import { GameHeader } from './components/GameHeader';
+import { GameControls } from './components/GameControls';
+import { PeerLayer } from './components/PeerLayer';
+import { GroundMarkLayer } from './components/GroundMarkLayer';
 
 const INITIAL_PET: Pet = {
   name: '',
@@ -44,7 +47,7 @@ interface FloatingText {
 export default function App() {
   // --- ENVIRONMENT HOOK ---
   const { worldState, isNight, themeGradient, styles } = useEnvironment();
-  const { uiBgClass, modalBgClass, buttonSecondaryClass } = styles;
+  const { uiBgClass, modalBgClass } = styles;
 
   // Game State
   const [pet, setPet] = useState<Pet>(INITIAL_PET);
@@ -595,13 +598,32 @@ export default function App() {
 
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval>;
-    if (isWalking && gameStarted && !isProcessingEvent && !hostDisconnected) {
+    if (gameStarted && !hostDisconnected) {
       intervalId = setInterval(async () => {
+        
+        // 1. UPDATE ENERGY LOGIC (Constant Tick)
         setPet(prev => {
-          if (prev.energy <= 0) { setIsWalking(false); addLog(`${prev.name} is too tired to walk.`, 'event', 'text-red-500'); return prev; }
-          return { ...prev, energy: Math.max(0, prev.energy - 2), xp: prev.xp + 5 };
+            // Case A: Walking -> Drain Energy
+            if (isWalking) {
+                if (prev.energy <= 0) {
+                    // FORCE STOP
+                    setIsWalking(false);
+                    addLog(`${prev.name} passed out from exhaustion! Zzz...`, 'event', 'text-red-600 font-bold');
+                    return { ...prev, energy: 0 };
+                }
+                return { ...prev, energy: Math.max(0, prev.energy - 2), xp: prev.xp + 5 };
+            } 
+            
+            // Case B: Sleeping/Idle -> Regenerate Energy
+            else {
+                // If Deep Sleep (Energy < 30), recover faster
+                const regenRate = prev.energy < 30 ? 5 : 1; 
+                return { ...prev, energy: Math.min(prev.maxEnergy, prev.energy + regenRate) };
+            }
         });
-        if (Math.random() < EVENT_CHANCE) {
+
+        // 2. EVENT GENERATION (Only when walking)
+        if (isWalking && Math.random() < EVENT_CHANCE && !isProcessingEvent) {
           setIsProcessingEvent(true); 
           try {
             const peerList: RemotePeer[] = (Array.from(peers.values()) as RemotePeer[]).filter((p) => p.id !== playerId);
@@ -620,27 +642,17 @@ export default function App() {
               return newPet;
             });
           } catch (err) { console.error(err); } finally { setIsProcessingEvent(false); }
-        } else { setPet(p => { checkLevelUp(p); return p; }); spawnFloatingText(`+5 XP`, 'text-blue-500 text-xs'); }
+        } 
+        // Small XP drip for just existing/walking
+        else if (isWalking) { 
+             setPet(p => { checkLevelUp(p); return p; }); 
+             spawnFloatingText(`+5 XP`, 'text-blue-500 text-xs'); 
+        }
+
       }, GAME_TICK_MS);
     }
     return () => clearInterval(intervalId);
   }, [isWalking, gameStarted, isProcessingEvent, pet, addLog, checkLevelUp, peers, playerId, hostDisconnected, spawnFloatingText]);
-
-  // Ghosts Logic (Visuals)
-  const localPeerCount = Array.from(peers.values()).length + 1;
-  const renderGhosts = () => {
-      const ghostCount = 60;
-      const ghosts = [];
-      const types = Object.values(PetType);
-      for(let i=0; i<ghostCount; i++) {
-          const type = types[i % types.length];
-          const style = { top: `${Math.random() * 80 + 10}%`, left: `${Math.random() * 90}%`, opacity: 0.3, animationDuration: `${10 + Math.random() * 20}s`, animationDelay: `${Math.random() * -10}s` };
-          ghosts.push(<div key={i} className={`absolute animate-bounce-slow float-${(i % 5) + 1} grayscale transition-all duration-1000`} style={style}><PetAvatar type={type} isWalking={true} energy={100} /></div>);
-      }
-      return <div className="absolute inset-0 pointer-events-none overflow-hidden">{ghosts}</div>;
-  };
-  
-  const getPeerIconConfig = (type: PetType) => PET_DATA[type] || PET_DATA[PetType.DOG];
 
   return (
     <div className={`min-h-screen flex flex-col max-w-md mx-auto shadow-2xl overflow-hidden relative transition-colors duration-[2000ms] bg-gradient-to-b ${themeGradient}`}>
@@ -668,67 +680,26 @@ export default function App() {
         {/* --- GAME INTERFACE --- */}
         {gameStarted && (
             <>
-                {/* Header */}
-                <header className={`${uiBgClass} backdrop-blur p-3 shadow-sm z-10 flex justify-between items-center transition-colors duration-1000`}>
-                    <div className="flex items-center gap-2">
-                        <MapPin className="text-accent" size={20} />
-                        <div className="flex flex-col">
-                            <div className="flex items-center gap-1 cursor-pointer hover:bg-white/10 rounded px-1" onClick={() => isPublicMode && setShowZoneSelector(true)}>
-                                <span className="font-bold text-sm">{gameMode === GameMode.LOCAL ? 'Local' : isPublicMode ? `Zone ${currentShard}` : gameMode === GameMode.ONLINE_SERVER ? 'MMO' : 'Private'}</span>
-                                {isPublicMode && <Compass size={12} className="text-primary"/>}
-                            </div>
-                            {(gameMode !== GameMode.LOCAL) && <div className="flex items-center gap-1"><span className="text-[10px] bg-gray-100/20 px-1.5 py-0.5 rounded-full font-bold">{localPeerCount} Nearby</span></div>}
-                            {isPublicMode && <div className="flex items-center gap-1 text-[10px] opacity-70 cursor-pointer hover:text-green-500" onClick={() => setShowFestivalMode(!showFestivalMode)}><Users size={10} /><span>{showFestivalMode ? 'Crowd ON' : 'Crowd OFF'}</span></div>}
-                            {!isPublicMode && gameMode === GameMode.ONLINE_HOST && <span className="text-[10px] opacity-60">ID: {playerId}</span>}
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <div className="flex items-center gap-3 mr-1">
-                            <div className="flex items-center gap-1 bg-purple-500/20 text-purple-700 dark:text-purple-300 px-2 py-1 rounded-lg text-xs font-bold"><Coins size={12} /><span>{pet.xp}</span></div>
-                            <div className="flex items-center gap-1 bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 px-2 py-1 rounded-lg text-xs font-bold"><Trophy size={12} /><span>{pet.level}</span></div>
-                        </div>
-                        <button onClick={handleExitGame} title="Exit Game" className="p-2 text-red-500 hover:bg-red-500/10 rounded-full transition-colors"><LogOut size={20} /></button>
-                        <button onClick={() => setShowHelp(true)} className="p-2 opacity-60 hover:bg-white/20 rounded-full transition-colors"><Info size={20} /></button>
-                    </div>
-                </header>
+                <GameHeader 
+                    gameMode={gameMode} currentShard={currentShard} 
+                    localPeerCount={Array.from(peers.values()).length + 1}
+                    isPublicMode={isPublicMode}
+                    showFestivalMode={showFestivalMode} setShowFestivalMode={setShowFestivalMode}
+                    setShowZoneSelector={setShowZoneSelector}
+                    playerId={playerId} pet={pet}
+                    onExit={handleExitGame} onShowHelp={() => setShowHelp(true)}
+                    styles={styles}
+                />
 
                 {/* Main Game Area */}
                 <main className="flex-1 relative overflow-hidden">
-                    {showFestivalMode && renderGhosts()}
+                    <GroundMarkLayer marks={groundMarks} />
                     
-                    {/* Ground Marks */}
-                    <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
-                        {groundMarks.map(mark => (
-                            <div key={mark.id} className="absolute text-gray-400/50 transition-opacity duration-1000" style={{ left: `${mark.x}%`, top: `${mark.y}%`, fontSize: '1.5rem' }}>
-                                {mark.type === 'PAW' && <Footprints size={24} className="rotate-45"/>}
-                                {mark.type === 'SMELL' && <CloudDrizzle size={24} className="text-green-800/40"/>}
-                                {mark.type === 'DIG' && <div className="w-6 h-3 bg-stone-700/30 rounded-full"></div>}
-                                {mark.type === 'SLEEP' && <div className="text-xs font-bold">Zzz</div>}
-                            </div>
-                        ))}
-                    </div>
-
-                    {/* Real Peers */}
-                    <div className="absolute top-4 w-full px-4 z-10">
-                        <div className="flex flex-wrap gap-4 justify-center opacity-80">
-                            {(Array.from(peers.values()) as RemotePeer[]).map((peer) => {
-                                const peerConfig = getPeerIconConfig(peer.petType);
-                                const PeerIcon = peerConfig.Icon;
-                                return peer.id !== playerId && (
-                                    <div key={peer.id} className="flex flex-col items-center animate-pulse transition-all duration-500 cursor-pointer group" onClick={() => setSelectedPeerId(peer.id)}>
-                                        <div className="relative">
-                                            <div className="w-12 h-12 bg-white/50 rounded-full flex items-center justify-center border-2 border-white/60 backdrop-blur-sm group-hover:border-primary group-hover:bg-white transition-colors">
-                                                {PeerIcon && <PeerIcon size={20} className={peerConfig.colorClass}/>}
-                                            </div>
-                                            {peer.lastInteraction && (Date.now() - peer.lastInteraction.timestamp < 3000) && <div className="absolute -top-6 left-1/2 transform -translate-x-1/2 text-xl animate-bounce">{peer.lastInteraction.emoji}</div>}
-                                            {peer.isWalking && <div className="absolute -bottom-1 -right-1 w-3 h-3 bg-green-400 rounded-full border border-white"></div>}
-                                        </div>
-                                        <span className="text-[10px] font-bold text-gray-600 mt-1 bg-white/60 px-1 rounded">{peer.name}</span>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
+                    <PeerLayer 
+                        peers={peers} playerId={playerId} 
+                        onPeerClick={setSelectedPeerId} 
+                        showFestivalMode={showFestivalMode} 
+                    />
 
                     {/* Floating Text */}
                     <div className="absolute inset-0 pointer-events-none z-30">
@@ -745,34 +716,16 @@ export default function App() {
                         </div>
                     </div>
 
-                    {/* Action Bar */}
-                    <div className="absolute bottom-24 left-0 right-0 flex justify-center gap-4 px-6 items-end z-20">
-                        <button onClick={() => setShowMarkMenu(!showMarkMenu)} className={`p-3 rounded-full shadow-lg transition active:scale-95 border-2 ${showMarkMenu ? 'bg-amber-100 border-amber-400 text-amber-700' : buttonSecondaryClass}`}><MapIcon size={20} /></button>
-                        {showMarkMenu && (
-                            <div className={`absolute bottom-16 left-8 rounded-xl shadow-xl p-2 flex gap-2 animate-bounce-slow flex-col ${modalBgClass}`}>
-                                <button onClick={() => sendMark('PAW')} className="p-2 hover:bg-white/10 rounded text-xs flex gap-2 items-center"><Footprints size={14}/> Paw</button>
-                                <button onClick={() => sendMark('SMELL')} className="p-2 hover:bg-white/10 rounded text-xs flex gap-2 items-center"><CloudDrizzle size={14}/> Scent</button>
-                                <button onClick={() => sendMark('DIG')} className="p-2 hover:bg-white/10 rounded text-xs flex gap-2 items-center"><Shovel size={14}/> Dig</button>
-                                <button onClick={() => sendMark('SLEEP')} className="p-2 hover:bg-white/10 rounded text-xs flex gap-2 items-center"><BedDouble size={14}/> Nap</button>
-                            </div>
-                        )}
-                        <button onClick={() => setIsWalking(!isWalking)} className={`flex items-center gap-2 px-6 py-3 rounded-full font-bold shadow-lg transform transition active:scale-95 ${isWalking ? 'bg-yellow-400 text-yellow-900 hover:bg-yellow-300' : pet.energy < 10 ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-primary text-white hover:bg-green-500'}`} disabled={!isWalking && pet.energy < 10}>
-                            {isWalking ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
-                            {isWalking ? 'Rest' : (pet.energy < 30 ? 'Sleep' : 'Walk')}
-                        </button>
-                        <button onClick={() => setShowShop(true)} className={`p-3 rounded-full shadow-lg transition active:scale-95 relative ${buttonSecondaryClass}`}><ShoppingBag size={24} />{pet.items.length > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] w-4 h-4 rounded-full flex items-center justify-center font-bold">{pet.items.length}</span>}</button>
-                        <button onClick={() => setShowChat(!showChat)} className={`p-3 rounded-full shadow-lg transition active:scale-95 relative ${showChat ? 'bg-blue-500 text-white' : buttonSecondaryClass}`}><MessageCircle size={24} />{!showChat && unreadCount > 0 && <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] w-4 h-4 rounded-full flex items-center justify-center font-bold animate-pulse">{unreadCount}</span>}</button>
-                    </div>
-
-                    <div className={`absolute bottom-0 w-full backdrop-blur p-4 pb-6 rounded-t-3xl shadow-[0_-4px_20px_rgba(0,0,0,0.05)] border-t z-20 transition-colors duration-1000 ${uiBgClass}`}>
-                        <div className="flex gap-4">
-                            <div className="flex-1"><ProgressBar label="Energy" value={pet.energy} max={pet.maxEnergy} colorClass={pet.energy < 30 ? 'bg-red-400' : 'bg-yellow-400'} icon={<Zap size={14} className="text-yellow-600"/>}/></div>
-                            <div className="flex-1"><ProgressBar label="Happiness" value={pet.happiness} max={100} colorClass="bg-pink-400" icon={<Heart size={14} className="text-pink-600"/>}/></div>
-                        </div>
-                    </div>
+                    <GameControls 
+                        pet={pet} isWalking={isWalking} setIsWalking={setIsWalking}
+                        showMarkMenu={showMarkMenu} setShowMarkMenu={setShowMarkMenu} sendMark={sendMark}
+                        setShowShop={setShowShop} showChat={showChat} setShowChat={setShowChat} unreadCount={unreadCount}
+                        styles={styles}
+                    />
                 </main>
 
-                {/* MODALS */}
+                {/* MODALS & OVERLAYS */}
+                
                 {selectedPeerId && (
                     <div className="absolute inset-0 bg-black/20 z-40 flex items-center justify-center p-4" onClick={() => setSelectedPeerId(null)}>
                         <div className={`${modalBgClass} rounded-2xl shadow-xl p-4 animate-bounce-slow max-w-sm w-full`} onClick={e => e.stopPropagation()}>

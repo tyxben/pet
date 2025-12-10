@@ -71,11 +71,11 @@ export const chatWithPet = async (pet: Pet, userMessage: string): Promise<string
     try {
         const response = await ai.models.generateContent({
             model: 'gemini-2.5-flash',
-            contents: prompt,
+            contents: [{ parts: [{ text: prompt }] }],
         });
-        return response.text.trim();
+        return response.text ? response.text.trim() : "...";
     } catch (e) {
-        console.error("Pet chat failed", e);
+        // Silent fail for chat is better than crashing
         return `${pet.name} tilts their head confusedly.`;
     }
 };
@@ -162,7 +162,7 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
 
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
-      contents: prompt,
+      contents: [{ parts: [{ text: prompt }] }],
       config: {
         responseMimeType: "application/json",
         responseSchema: eventSchema,
@@ -174,12 +174,18 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
     }
     throw new Error("No text in response");
   } catch (error) {
-    console.error("Gemini generation failed:", error);
+    // Log the specific error for debugging but return a fallback to keep the game alive
+    console.warn("Gemini generation skipped (Network/API Error):", error);
+    
+    // Fallback event so the game loop doesn't break
     return {
       eventType: 'FLAVOR',
-      message: `${pet.name} looks around curiously.`,
+      message: `${pet.name} chases a butterfly. 🦋`,
       deltaEnergy: -1,
-      deltaHappiness: 1
+      deltaHappiness: 2,
+      itemFound: null,
+      otherWalkerName: null,
+      conversation: null
     };
   }
 };
