@@ -1,4 +1,3 @@
-
 export const GAME_SETTINGS = {
   // 核心循环
   TICK_RATE_MS: 3000,
@@ -15,7 +14,7 @@ export const GAME_SETTINGS = {
   
   // 随机事件
   EVENT_CHANCE: 0.35,
-  GEMINI_MODEL: 'gemini-2.5-flash',
+  GEMINI_MODEL: 'gemini-3-flash-preview',
   
   // 联机设置
   MAX_PEERS_PER_ZONE: 8,
