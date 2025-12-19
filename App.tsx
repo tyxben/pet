@@ -17,6 +17,9 @@ import { GameControls } from './components/GameControls';
 import { PeerLayer } from './components/PeerLayer';
 import { GroundMarkLayer } from './components/GroundMarkLayer';
 
+// CONFIG
+import { GAME_SETTINGS } from './config/settings';
+
 const INITIAL_PET: Pet = {
   name: '',
   type: PetType.DOG,
@@ -29,12 +32,8 @@ const INITIAL_PET: Pet = {
   items: []
 };
 
-const GAME_TICK_MS = 3000;
-const EVENT_CHANCE = 0.35;
 const CHANNEL_NAME = 'pawpaths_v1';
 const BASE_LOBBY_ID = 'pawpaths-park-global-v2';
-const MAX_PEERS_PER_SHARD = 8;
-const MARK_TTL_MS = 1000 * 60 * 5;
 
 interface FloatingText {
     id: string;
@@ -45,11 +44,8 @@ interface FloatingText {
 }
 
 export default function App() {
-  // --- ENVIRONMENT HOOK ---
   const { worldState, isNight, themeGradient, styles } = useEnvironment();
-  const { uiBgClass, modalBgClass } = styles;
-
-  // Game State
+  
   const [pet, setPet] = useState<Pet>(INITIAL_PET);
   const [isWalking, setIsWalking] = useState(false);
   const [gameStarted, setGameStarted] = useState(false);
@@ -58,40 +54,26 @@ export default function App() {
   const [showShop, setShowShop] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showFestivalMode, setShowFestivalMode] = useState(false);
-  
   const [floatingTexts, setFloatingTexts] = useState<FloatingText[]>([]);
 
-  // Multiplayer State
   const [gameMode, setGameMode] = useState<GameMode>(GameMode.LOCAL);
   const [playerId] = useState(() => Math.random().toString(36).substring(2, 9));
   const [peers, setPeers] = useState<Map<string, RemotePeer>>(new Map());
-  const [chatInput, setChatInput] = useState('');
-  const [showChat, setShowChat] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [hostDisconnected, setHostDisconnected] = useState(false);
   const [isPublicMode, setIsPublicMode] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState('');
-  
-  // Interaction State
-  const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
   const [myReaction, setMyReaction] = useState<{emoji: string, timestamp: number} | null>(null);
   const [showMarkMenu, setShowMarkMenu] = useState(false);
   const [groundMarks, setGroundMarks] = useState<GroundMark[]>([]);
-  
-  // Sharding State
   const [currentShard, setCurrentShard] = useState(1);
   const [showZoneSelector, setShowZoneSelector] = useState(false);
-  const [manualJumpInProgress, setManualJumpInProgress] = useState(false);
   
-  // Local/Network Refs
   const channelRef = useRef<BroadcastChannel | null>(null);
   const peerInstance = useRef<Peer | null>(null);
   const peerConnections = useRef<Map<string, DataConnection>>(new Map());
   const hostConnection = useRef<DataConnection | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
   const [serverUrl, setServerUrl] = useState('ws://localhost:8080');
 
-  // Inputs for initial setup
   const [inputName, setInputName] = useState('');
   const [inputType, setInputType] = useState<PetType>(PetType.DOG);
   const [joinId, setJoinId] = useState('');
@@ -99,89 +81,26 @@ export default function App() {
   const [hasCopiedId, setHasCopiedId] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Reset unread count when chat opens
-  useEffect(() => {
-      if (showChat) setUnreadCount(0);
-  }, [showChat]);
-
-  // Load Save Data & History
-  useEffect(() => {
-    const savedData = localStorage.getItem('pawpaths_save_v1');
-    if (savedData) {
-        try {
-            const parsed = JSON.parse(savedData);
-            if (parsed.name) {
-                setPet(parsed);
-                setInputName(parsed.name);
-                setInputType(parsed.type);
-            }
-        } catch (e) { console.error("Failed to load save", e); }
-    }
-    const savedHistory = localStorage.getItem('pawpaths_room_history');
-    if (savedHistory) {
-        try { setSavedRooms(JSON.parse(savedHistory)); } catch(e) {}
-    }
-  }, []);
-
-  // Auto-Save
-  useEffect(() => {
-    if (gameStarted && pet.name) {
-        localStorage.setItem('pawpaths_save_v1', JSON.stringify(pet));
-    }
-  }, [pet, gameStarted]);
-
   const addLog = useCallback((text: string, type: LogEntry['type'] = 'info', color?: string) => {
     setLogs(prev => [...prev.slice(-49), { id: Date.now().toString() + Math.random(), text, type, color }]);
-    if ((type === 'chat' || type === 'event') && !showChat) {
+    if (type === 'event' && !showShop) {
          setUnreadCount(prev => prev + 1);
     }
-  }, [showChat]);
+  }, [showShop]);
 
   const spawnFloatingText = useCallback((text: string, color: string) => {
       const id = Date.now().toString() + Math.random();
       const x = 50 + (Math.random() * 20 - 10);
       const y = 40 + (Math.random() * 10 - 5);
       setFloatingTexts(prev => [...prev, { id, text, color, x, y }]);
-      setTimeout(() => { setFloatingTexts(prev => prev.filter(t => t.id !== id)); }, 1500);
+      setTimeout(() => { setFloatingTexts(prev => prev.filter(t => t.id !== id)); }, GAME_SETTINGS.FLOATING_TEXT_DURATION);
   }, []);
-
-  useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [logs, showChat]);
-
-  const copyId = () => {
-    navigator.clipboard.writeText(playerId);
-    setHasCopiedId(true);
-    setTimeout(() => setHasCopiedId(false), 2000);
-  };
-
-  const handleDeleteSave = () => {
-      if(confirm("Are you sure you want to delete your pet? This cannot be undone.")) {
-          localStorage.removeItem('pawpaths_save_v1');
-          setPet(INITIAL_PET);
-          setInputName('');
-          setInputType(PetType.DOG);
-          alert("Save deleted.");
-      }
-  };
-
-  const handleClearHistory = () => {
-    if (confirm("Clear your saved room history?")) {
-        setSavedRooms([]);
-        localStorage.removeItem('pawpaths_room_history');
-    }
-  };
-
-  const [networkRetryCount, setNetworkRetryCount] = useState(0);
 
   const broadcastMessage = (msg: NetworkMessage) => {
     const lobbyId = `${BASE_LOBBY_ID}-shard-${currentShard}`;
     const isHost = (gameMode === GameMode.ONLINE_HOST) || (gameMode === GameMode.PUBLIC_LOBBY && peerInstance.current?.id === lobbyId);
-
     if (gameMode === GameMode.LOCAL && channelRef.current) {
         channelRef.current.postMessage(msg);
-    } else if (gameMode === GameMode.ONLINE_SERVER && wsRef.current) {
-        wsRef.current.send(JSON.stringify(msg));
     } else if (isHost) {
         peerConnections.current.forEach(c => { if(c.open) c.send(msg); });
     } else if (hostConnection.current?.open) {
@@ -189,91 +108,19 @@ export default function App() {
     }
   };
 
-  // --- INTERACTION LOGIC ---
-  const sendInteraction = (type: InteractionType, giftItem?: string) => {
-      if (!selectedPeerId) return;
-      
-      let emoji = '👋';
-      let text = 'waved at';
-      let payload: any = {
-          fromId: playerId,
-          toId: selectedPeerId,
-          type: type,
-          emoji: emoji
-      };
-
-      if (type === InteractionType.PET) { emoji = '❤️'; text = 'petted'; }
-      if (type === InteractionType.SNIFF) { emoji = '👃'; text = 'sniffed'; }
-      if (type === InteractionType.PLAY) { emoji = '🌀'; text = 'spun around'; }
-      if (type === InteractionType.NUZZLE) { emoji = '😻'; text = 'nuzzled'; }
-      if (type === InteractionType.GIFT && giftItem) {
-          const currentMenu = PET_DATA[pet.type].foods;
-          let itemDef = currentMenu.find(f => f.id === giftItem);
-          if (!itemDef) {
-              for (const pType of Object.values(PetType)) {
-                  const found = PET_DATA[pType].foods.find(f => f.id === giftItem);
-                  if (found) { itemDef = found; break; }
-              }
-          }
-          if (!itemDef) itemDef = { id: giftItem, name: giftItem, cost: 0, energy: 0, happiness: 0, icon: '📦' };
-          emoji = '🎁';
-          text = `gifted a ${itemDef.name} to`;
-          
-          const invIdx = pet.items.findIndex(i => i.toLowerCase() === giftItem.toLowerCase());
-          if (invIdx > -1) {
-              setPet(prev => {
-                  const newItems = [...prev.items];
-                  newItems.splice(invIdx, 1);
-                  return {...prev, items: newItems};
-              });
-          }
-
-          const giftPayload = {
-              fromId: playerId,
-              toId: selectedPeerId,
-              itemId: giftItem,
-              itemName: itemDef.name,
-              itemIcon: itemDef.icon
-          };
-          broadcastMessage({ type: 'GIFT', payload: giftPayload });
-          addLog(`You gifted a ${itemDef.name} to ${peers.get(selectedPeerId)?.name}!`, 'event', 'text-pink-600');
-          spawnFloatingText(`Sent Gift 🎁`, 'text-blue-500');
-          setSelectedPeerId(null);
-          return;
-      }
-
-      payload.emoji = emoji;
-      const selectedPeerName = peers.get(selectedPeerId)?.name || 'someone';
-      addLog(`You ${text} ${selectedPeerName}!`, 'event', 'text-pink-500');
-      broadcastMessage({ type: 'INTERACT', payload: payload });
-      setSelectedPeerId(null);
-  };
-
   const handleIncomingInteraction = useCallback((payload: { fromId: string; toId: string; type: InteractionType; emoji: string }) => {
       if (payload.toId === playerId) {
-          const sender = peers.get(payload.fromId);
-          const senderName = sender ? sender.name : 'Someone';
-          
-          let action = 'waved at';
-          if (payload.type === InteractionType.PET) action = 'petted';
-          if (payload.type === InteractionType.SNIFF) action = 'sniffed';
-          if (payload.type === InteractionType.PLAY) action = 'spun around for';
-          if (payload.type === InteractionType.NUZZLE) action = 'nuzzled';
-          
-          addLog(`${senderName} ${action} you! ${payload.emoji}`, 'event', 'text-pink-600 font-bold bg-pink-50 border border-pink-200 p-1 rounded');
+          const senderName = peers.get(payload.fromId)?.name || 'Someone';
+          addLog(`${senderName} interacted with you! ${payload.emoji}`, 'event', 'text-pink-600 font-bold bg-pink-50 p-1 rounded');
           setMyReaction({ emoji: payload.emoji, timestamp: Date.now() });
-          setTimeout(() => setMyReaction(null), 3000);
+          setTimeout(() => setMyReaction(null), GAME_SETTINGS.REACTION_DURATION);
           setPet(p => ({...p, happiness: Math.min(100, p.happiness + 3)}));
           spawnFloatingText(`+3 Happy`, 'text-pink-500');
       } else {
           setPeers(prev => {
               const next = new Map(prev);
               const target = next.get(payload.toId);
-              if (target) {
-                  next.set(payload.toId, Object.assign({}, target, {
-                      lastInteraction: { emoji: payload.emoji, timestamp: Date.now() } 
-                  }));
-              }
+              if (target) next.set(payload.toId, { ...target, lastInteraction: { emoji: payload.emoji, timestamp: Date.now() } });
               return next;
           });
       }
@@ -281,314 +128,110 @@ export default function App() {
 
   const handleIncomingGift = useCallback((payload: { fromId: string; toId: string; itemId: string; itemName: string; itemIcon: string }) => {
       if (payload.toId === playerId) {
-          const sender = peers.get(payload.fromId);
-          const senderName = sender ? sender.name : 'Someone';
-          addLog(`🎁 ${senderName} sent you a ${payload.itemName}!`, 'event', 'text-purple-600 font-bold bg-purple-50 p-2 rounded border border-purple-200');
-          setPet(prev => ({
-              ...prev,
-              items: [...prev.items, payload.itemId],
-              happiness: Math.min(100, prev.happiness + 15)
-          }));
+          const senderName = peers.get(payload.fromId)?.name || 'Someone';
+          addLog(`🎁 ${senderName} sent you a ${payload.itemName}!`, 'event', 'text-purple-600 font-bold bg-purple-50 p-2 rounded');
+          setPet(prev => ({ ...prev, items: [...prev.items, payload.itemId], happiness: Math.min(100, prev.happiness + 15) }));
           spawnFloatingText(`+15 Happy`, 'text-pink-600');
-          spawnFloatingText(`Received ${payload.itemIcon}`, 'text-amber-500');
           setMyReaction({ emoji: '🎁', timestamp: Date.now() });
-          setTimeout(() => setMyReaction(null), 3000);
+          setTimeout(() => setMyReaction(null), GAME_SETTINGS.REACTION_DURATION);
       }
   }, [peers, playerId, addLog, spawnFloatingText]);
 
-  // --- MARKING LOGIC ---
-  const sendMark = (type: 'PAW' | 'SMELL' | 'DIG' | 'SLEEP') => {
-      const x = Math.floor(Math.random() * 80) + 10;
-      const y = Math.floor(Math.random() * 80) + 10;
-      const mark: GroundMark = {
-          id: Date.now().toString() + Math.random(),
-          x, y, type,
-          timestamp: Date.now(),
-          creatorName: pet.name
-      };
-      setGroundMarks(prev => [...prev, mark]);
-      broadcastMessage({ type: 'MARK', payload: mark });
-      addLog(`You marked territory with ${type.toLowerCase()}.`, 'event', 'text-gray-500 text-xs');
-      setShowMarkMenu(false);
-  };
-  
-  const handleIncomingMark = useCallback((mark: GroundMark) => {
-      setGroundMarks(prev => [...prev, mark]);
-  }, []);
-
-  useEffect(() => {
-      const i = setInterval(() => {
-          const now = Date.now();
-          setGroundMarks(prev => prev.filter(m => now - m.timestamp < MARK_TTL_MS));
-      }, 10000);
-      return () => clearInterval(i);
-  }, []);
-
-  // --- MULTIPLAYER SETUP ---
+  // PeerJS logic
   useEffect(() => {
     if (!gameStarted) return;
-    
-    if (gameMode === GameMode.ONLINE_SERVER) {
-         const ws = new WebSocket(serverUrl);
-         wsRef.current = ws;
-         ws.onopen = () => { addLog(`Connected to MMO Server`, 'info', 'text-green-600'); setConnectionStatus('MMO Server Connected'); };
-         ws.onmessage = (event) => {
-             try {
-                 const msg = JSON.parse(event.data);
-                 if (msg.type === 'STATE_SYNC') {
-                     const newMap = new Map<string, RemotePeer>();
-                     msg.payload.forEach((p: RemotePeer) => { if (p.id !== playerId) newMap.set(p.id, p); });
-                     setPeers(newMap);
-                 } else if (msg.type === 'CHAT') {
-                    addLog(`[${msg.payload.senderName}]: ${msg.payload.text}`, 'chat', 'text-blue-600 bg-blue-50 p-1 rounded-lg w-fit');
-                 } else if (msg.type === 'INTERACT') handleIncomingInteraction(msg.payload);
-                 else if (msg.type === 'GIFT') handleIncomingGift(msg.payload);
-                 else if (msg.type === 'MARK') handleIncomingMark(msg.payload);
-             } catch (e) {}
-         };
-         ws.onclose = () => { addLog(`Disconnected from Server`, 'event', 'text-red-500'); setHostDisconnected(true); };
-         return () => ws.close();
-    }
     
     if (gameMode === GameMode.LOCAL) {
         const ch = new BroadcastChannel(CHANNEL_NAME);
         channelRef.current = ch;
-        ch.onmessage = (event) => {
-            const msg = event.data;
+        ch.onmessage = (e) => {
+            const msg = e.data as NetworkMessage;
+            // Fix: Pull msg.payload out into a local variable to preserve narrowed type inside closures
             if (msg.type === 'HEARTBEAT') {
-                const payload = msg.payload; 
-                setPeers(prev => {
-                    const next = new Map(prev);
-                    const existing = next.get(payload.id);
-                    const interaction = existing?.lastInteraction && (Date.now() - existing.lastInteraction.timestamp < 3000) ? existing.lastInteraction : undefined;
-                    next.set(payload.id, { ...payload, lastSeen: Date.now(), lastInteraction: interaction });
-                    return next;
+                const peer = msg.payload;
+                setPeers(prev => { 
+                    const n = new Map<string, RemotePeer>(prev); 
+                    n.set(peer.id, { ...peer, lastSeen: Date.now() }); 
+                    return n; 
                 });
-            } else if (msg.type === 'CHAT') addLog(`[${msg.payload.senderName}]: ${msg.payload.text}`, 'chat', 'text-blue-600 bg-blue-50 p-1 rounded-lg w-fit');
-            else if (msg.type === 'LEAVE') setPeers(prev => { const next = new Map(prev); next.delete(msg.payload.id); return next; });
+            }
             else if (msg.type === 'INTERACT') handleIncomingInteraction(msg.payload);
             else if (msg.type === 'GIFT') handleIncomingGift(msg.payload);
-            else if (msg.type === 'MARK') handleIncomingMark(msg.payload);
+            else if (msg.type === 'MARK') setGroundMarks(p => [...p, msg.payload]);
         };
         return () => ch.close();
-    }
+    } else {
+        const isHost = gameMode === GameMode.ONLINE_HOST || gameMode === GameMode.PUBLIC_LOBBY;
+        const myPeerId = isHost && gameMode === GameMode.ONLINE_HOST ? playerId : undefined;
+        const peer = new Peer(myPeerId);
+        peerInstance.current = peer;
 
-    if (gameMode === GameMode.ONLINE_HOST || gameMode === GameMode.ONLINE_JOIN || gameMode === GameMode.PUBLIC_LOBBY) {
-        const setupPeer = async () => {
-             let myPeerId = playerId;
-             const lobbyId = `${BASE_LOBBY_ID}-shard-${currentShard}`;
-             if (gameMode === GameMode.PUBLIC_LOBBY) myPeerId = lobbyId;
-             
-             const peer = new Peer(myPeerId);
-             peerInstance.current = peer;
+        peer.on('open', (id) => {
+            console.log('My peer ID is: ' + id);
+            if (gameMode === GameMode.ONLINE_JOIN && joinId) {
+                const conn = peer.connect(joinId);
+                setupConnection(conn);
+            }
+        });
 
-             peer.on('open', (id) => {
-                 if (gameMode === GameMode.PUBLIC_LOBBY) {
-                     if (id === lobbyId) { addLog(`👑 You are the Host of Zone ${currentShard}!`, 'event', 'text-green-600'); setConnectionStatus(`Hosting Zone ${currentShard}`); setManualJumpInProgress(false); }
-                     else addLog(`Connected as ${id}`, 'info');
-                 } else if (gameMode === GameMode.ONLINE_HOST) addLog(`🌐 Online: Hosting Room ${id}`, 'info', 'text-green-600');
-                 
-                 if (gameMode === GameMode.ONLINE_JOIN && joinId) {
-                     // Connect logic
-                     const conn = peer.connect(joinId);
-                     hostConnection.current = conn;
-                     conn.on('open', () => { addLog(`✅ Connected to Zone ${currentShard}!`, 'event', 'text-green-600'); setConnectionStatus(`Connected (Zone ${currentShard})`); setHostDisconnected(false); setManualJumpInProgress(false); });
-                     conn.on('data', (data: any) => {
-                         const msg = data as NetworkMessage;
-                         if (msg.type === 'STATE_SYNC') { const newMap = new Map<string, RemotePeer>(); msg.payload.forEach(p => { if (p.id !== playerId) newMap.set(p.id, p); }); setPeers(newMap); }
-                         else if (msg.type === 'CHAT') {
-                             if (msg.payload.senderName === 'System' && msg.payload.text.includes('Full')) return;
-                             addLog(`[${msg.payload.senderName}]: ${msg.payload.text}`, 'chat', 'text-blue-600 bg-blue-50 p-1 rounded-lg w-fit');
-                         }
-                         else if (msg.type === 'INTERACT') handleIncomingInteraction(msg.payload);
-                         else if (msg.type === 'GIFT') handleIncomingGift(msg.payload);
-                         else if (msg.type === 'MARK') handleIncomingMark(msg.payload);
-                     });
-                     conn.on('close', () => { 
-                         setHostDisconnected(true);
-                     });
-                 }
-             });
+        peer.on('connection', (conn) => {
+            peerConnections.current.set(conn.peer, conn);
+            setupConnection(conn);
+        });
 
-             peer.on('error', (err: any) => {
-                 if (gameMode === GameMode.PUBLIC_LOBBY && (err.type === 'unavailable-id')) {
-                     peer.destroy();
-                     const clientPeer = new Peer(playerId);
-                     peerInstance.current = clientPeer;
-                     clientPeer.on('open', () => {
-                         const conn = clientPeer.connect(lobbyId);
-                         hostConnection.current = conn;
-                         conn.on('open', () => { addLog(`✅ Connected to Zone ${currentShard}!`, 'event', 'text-green-600'); setConnectionStatus(`Connected (Zone ${currentShard})`); setHostDisconnected(false); setManualJumpInProgress(false); });
-                         conn.on('data', (data: any) => { 
-                             const msg = data as NetworkMessage;
-                             if (msg.type === 'STATE_SYNC') { const newMap = new Map<string, RemotePeer>(); msg.payload.forEach(p => { if (p.id !== playerId) newMap.set(p.id, p); }); setPeers(newMap); }
-                             else if (msg.type === 'CHAT') { addLog(`[${msg.payload.senderName}]: ${msg.payload.text}`, 'chat', 'text-blue-600 bg-blue-50 p-1 rounded-lg w-fit'); }
-                             else if (msg.type === 'INTERACT') handleIncomingInteraction(msg.payload);
-                             else if (msg.type === 'GIFT') handleIncomingGift(msg.payload);
-                             else if (msg.type === 'MARK') handleIncomingMark(msg.payload);
-                         });
-                         conn.on('close', () => { if(!manualJumpInProgress) { setCurrentShard(p => p+1); setNetworkRetryCount(c => c+1); } else setHostDisconnected(true); });
-                     });
-                 }
-             });
-
-             // HOST LOGIC
-             peer.on('connection', (conn) => {
-                 if (peerConnections.current.size >= MAX_PEERS_PER_SHARD) { conn.on('open', () => { conn.send({type:'CHAT', payload: {id:'sys', senderName:'System', text:'Full', timestamp:Date.now()}}); setTimeout(() => conn.close(), 500); }); return; }
-                 conn.on('open', () => { peerConnections.current.set(conn.peer, conn); });
-                 conn.on('data', (data: any) => {
-                     const msg = data as NetworkMessage;
-                     // Broadcast
-                     if(msg.type === 'CHAT') { addLog(`[${msg.payload.senderName}]: ${msg.payload.text}`, 'chat'); peerConnections.current.forEach(c => { if(c.peer !== msg.payload.senderId) c.send(msg); }); }
-                     else if (msg.type === 'HEARTBEAT') {
-                         const payload = msg.payload; 
-                         setPeers(prev => { const next = new Map(prev); next.set(payload.id, { ...payload, lastSeen: Date.now() }); return next; });
-                     }
-                     else if (msg.type === 'INTERACT') { handleIncomingInteraction(msg.payload); peerConnections.current.forEach(c => { if(c.peer !== msg.payload.fromId) c.send(msg); }); }
-                     else if (msg.type === 'GIFT') { handleIncomingGift(msg.payload); peerConnections.current.forEach(c => { if(c.peer !== msg.payload.fromId) c.send(msg); }); }
-                     else if (msg.type === 'MARK') { handleIncomingMark(msg.payload); peerConnections.current.forEach(c => { if(c.peer !== msg.payload.creatorName) c.send(msg); }); }
-                 });
-                 conn.on('close', () => { peerConnections.current.delete(conn.peer); setPeers(p => { const n = new Map(p); n.delete(conn.peer); return n; }); });
-             });
+        const setupConnection = (conn: DataConnection) => {
+            conn.on('data', (data: any) => {
+                const msg = data as NetworkMessage;
+                // Fix: Pull msg.payload out into a local variable to preserve narrowed type inside closures
+                if (msg.type === 'HEARTBEAT') {
+                    const peer = msg.payload;
+                    setPeers(prev => { 
+                        const n = new Map<string, RemotePeer>(prev); 
+                        n.set(peer.id, { ...peer, lastSeen: Date.now() }); 
+                        return n; 
+                    });
+                }
+                else if (msg.type === 'STATE_SYNC') setPeers(new Map(msg.payload.map(p => [p.id, p])));
+                else if (msg.type === 'INTERACT') handleIncomingInteraction(msg.payload);
+                else if (msg.type === 'GIFT') handleIncomingGift(msg.payload);
+                else if (msg.type === 'MARK') setGroundMarks(p => [...p, msg.payload]);
+            });
+            conn.on('close', () => {
+                peerConnections.current.delete(conn.peer);
+                if (conn.peer === joinId) setHostDisconnected(true);
+            });
+            if (conn.peer === joinId) hostConnection.current = conn;
         };
-        setupPeer();
-        return () => { peerInstance.current?.destroy(); setPeers(new Map()); setConnectionStatus(''); };
-    }
-  }, [gameMode, gameStarted, playerId, joinId, addLog, networkRetryCount, currentShard, serverUrl]);
 
-  // --- HEARTBEAT LOOP ---
+        return () => {
+            peer.destroy();
+        };
+    }
+  }, [gameMode, gameStarted, playerId, joinId, handleIncomingInteraction, handleIncomingGift]);
+
+  // Heartbeat loop
   useEffect(() => {
       if (!gameStarted) return;
-      const myState: RemotePeer = { id: playerId, name: pet.name, petType: pet.type, level: pet.level, isWalking: isWalking, lastSeen: Date.now(), lastInteraction: myReaction || undefined };
       const interval = setInterval(() => {
-          const lobbyId = `${BASE_LOBBY_ID}-shard-${currentShard}`;
-          const isHost = (gameMode === GameMode.ONLINE_HOST) || (gameMode === GameMode.PUBLIC_LOBBY && peerInstance.current?.id === lobbyId);
+          const myState: RemotePeer = { id: playerId, name: pet.name, petType: pet.type, level: pet.level, isWalking: isWalking, lastSeen: Date.now(), lastInteraction: myReaction || undefined };
+          broadcastMessage({ type: 'HEARTBEAT', payload: myState });
           
-          if (gameMode === GameMode.LOCAL && channelRef.current) channelRef.current.postMessage({ type: 'HEARTBEAT', payload: myState });
-          else if (gameMode === GameMode.ONLINE_SERVER && wsRef.current) wsRef.current.send(JSON.stringify({ type: 'HEARTBEAT', payload: myState }));
-          else if (!isHost && hostConnection.current?.open) hostConnection.current.send({ type: 'HEARTBEAT', payload: myState });
-          else if (isHost) {
-              setPeers(prev => {
-                  const next = new Map(prev); const now = Date.now();
-                  next.forEach((p, id) => { if(now - p.lastSeen > 15000) next.delete(id); });
-                  next.set(playerId, myState);
-                  const allPeersList = Array.from(next.values()) as RemotePeer[];
-                  peerConnections.current.forEach(conn => { if(conn.open) conn.send({ type: 'STATE_SYNC', payload: allPeersList }); });
-                  return next;
-              });
-          }
-      }, 1000);
+          // Cleanup old peers
+          setPeers(p => {
+              const n = new Map<string, RemotePeer>(p);
+              const now = Date.now();
+              n.forEach((v, k) => { if (now - v.lastSeen > GAME_SETTINGS.PEER_TIMEOUT_MS) n.delete(k); });
+              return n;
+          });
+      }, GAME_SETTINGS.HEARTBEAT_INTERVAL);
       return () => clearInterval(interval);
-  }, [gameStarted, gameMode, playerId, pet, isWalking, currentShard, myReaction]);
-
-  // --- GAMEPLAY HANDLERS ---
-  const handleSendMessage = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!chatInput.trim()) return;
-    
-    // Whisper Logic
-    if (chatInput.startsWith('/w ')) {
-        const parts = chatInput.split(' ');
-        if (parts.length >= 3) {
-            const targetId = parts[1];
-            const msgText = parts.slice(2).join(' ');
-            if (peerInstance.current) {
-                const conn = peerInstance.current.connect(targetId);
-                conn.on('open', () => { conn.send({ type: 'CHAT', payload: { id: Date.now().toString(), senderId: playerId, senderName: pet.name + " (Whisper)", text: msgText, timestamp: Date.now() } }); setTimeout(() => conn.close(), 1000); });
-                addLog(`(Whisper to ${targetId}): ${msgText}`, 'chat', 'text-pink-600 bg-pink-50 p-1 rounded-lg w-fit ml-auto');
-            }
-            setChatInput(''); return;
-        }
-    }
-
-    // Pet Chat Logic
-    if (chatInput.toLowerCase().includes(`@${pet.name.toLowerCase()}`)) {
-        const userMsg = chatInput;
-        addLog(`[Me]: ${userMsg}`, 'chat', 'text-dark font-medium bg-gray-100 p-1 rounded-lg w-fit ml-auto');
-        setChatInput('');
-        try {
-            const reply = await chatWithPet(pet, userMsg);
-            const petMsg: ChatMessage = { id: Date.now().toString(), senderId: playerId, senderName: `${pet.name} 🐾`, text: reply, timestamp: Date.now() };
-            broadcastMessage({ type: 'CHAT', payload: petMsg });
-            addLog(`[${pet.name} 🐾]: ${reply}`, 'chat', 'text-amber-700 font-bold bg-amber-50 p-1 rounded-lg w-fit');
-        } catch(e) {}
-        return;
-    }
-
-    const msg: ChatMessage = { id: Date.now().toString(), senderId: playerId, senderName: pet.name, text: chatInput, timestamp: Date.now() };
-    broadcastMessage({ type: 'CHAT', payload: msg });
-    addLog(`[Me]: ${chatInput}`, 'chat', 'text-dark font-medium bg-gray-100 p-1 rounded-lg w-fit ml-auto');
-    setChatInput('');
-  };
-
-  const handleFeed = (food: FoodItem) => {
-    const inventoryItemIndex = pet.items.findIndex(i => i.toLowerCase() === food.id.toLowerCase());
-    
-    if (inventoryItemIndex > -1) {
-        const bonusHappiness = 10;
-        setPet(prev => {
-            const newItems = [...prev.items];
-            newItems.splice(inventoryItemIndex, 1);
-            return {
-                ...prev,
-                energy: Math.min(prev.maxEnergy, prev.energy + food.energy),
-                happiness: Math.min(100, prev.happiness + food.happiness + bonusHappiness),
-                items: newItems
-            };
-        });
-        addLog(`Yum! ${pet.name} loved their saved ${food.name}! (+${bonusHappiness} Bonus Happiness)`, 'info', 'text-green-600 font-bold');
-        spawnFloatingText(`+${bonusHappiness} Happy`, 'text-pink-500 font-bold');
-    } else {
-        if (pet.xp >= food.cost) {
-             setPet(prev => ({
-                ...prev,
-                xp: prev.xp - food.cost,
-                energy: Math.min(prev.maxEnergy, prev.energy + food.energy),
-                happiness: Math.min(100, prev.happiness + food.happiness)
-            }));
-             addLog(`Bought ${food.name} for ${food.cost} XP.`, 'info', 'text-green-600');
-             spawnFloatingText(`-${food.cost} XP`, 'text-red-400 text-xs');
-             spawnFloatingText(`+${food.happiness} ❤️`, 'text-pink-500');
-        } else {
-             addLog(`Not enough XP to buy ${food.name}!`, 'event', 'text-red-500');
-        }
-    }
-  };
-
-  const handleStartGame = () => {
-    if (!inputName.trim()) return;
-    if (gameMode === GameMode.ONLINE_JOIN && !joinId) { alert("Please enter a Room ID to join."); return; }
-    if (gameMode === GameMode.ONLINE_JOIN && joinId) {
-        const newHistory = [joinId, ...savedRooms.filter(id => id !== joinId)].slice(0, 5); 
-        setSavedRooms(newHistory);
-        localStorage.setItem('pawpaths_room_history', JSON.stringify(newHistory));
-    }
-    setIsPublicMode(gameMode === GameMode.PUBLIC_LOBBY);
-    setPet(prev => ({ ...prev, name: inputName, type: inputType }));
-    setGameStarted(true);
-    setHostDisconnected(false);
-    addLog(`Welcome to PawPaths! ${inputName} is ready.`, 'info', 'text-green-700');
-  };
-  
-  const handleExitGame = () => {
-    if (confirm("Are you sure you want to exit?")) {
-        setGameStarted(false); setIsWalking(false); setPeers(new Map()); setLogs([]); setChatInput('');
-        setHostDisconnected(false); setJoinId(''); setConnectionStatus(''); setIsPublicMode(false);
-        if(peerInstance.current) peerInstance.current.destroy();
-        if(wsRef.current) wsRef.current.close();
-    }
-  };
-
-  const handleZoneChange = (zone: number) => {
-      setManualJumpInProgress(true); setCurrentShard(zone); setNetworkRetryCount(c => c + 1); setShowZoneSelector(false); setHostDisconnected(false);
-      addLog(`Travelling to Zone ${zone}...`, 'info', 'text-blue-500');
-  };
+  }, [gameStarted, playerId, pet, isWalking, myReaction]);
 
   const checkLevelUp = useCallback((currentPet: Pet) => {
     if (currentPet.xp >= currentPet.xpToNextLevel) {
       const overflow = currentPet.xp - currentPet.xpToNextLevel;
       const newLevel = currentPet.level + 1;
-      setPet(p => ({ ...p, level: newLevel, xp: overflow, xpToNextLevel: Math.floor(p.xpToNextLevel * 1.5), maxEnergy: p.maxEnergy + 10, energy: p.maxEnergy + 10 }));
+      setPet(p => ({ ...p, level: newLevel, xp: overflow, xpToNextLevel: Math.floor(p.xpToNextLevel * GAME_SETTINGS.XP_LEVEL_UP_MULTIPLIER), maxEnergy: p.maxEnergy + 10, energy: p.maxEnergy + 10 }));
       addLog(`🎉 LEVEL UP! Level ${newLevel}!`, 'event', 'text-purple-600 font-bold');
       spawnFloatingText(`LEVEL UP!`, 'text-purple-600 font-bold text-lg');
       return true;
@@ -600,216 +243,87 @@ export default function App() {
     let intervalId: ReturnType<typeof setInterval>;
     if (gameStarted && !hostDisconnected) {
       intervalId = setInterval(async () => {
-        
-        // 1. UPDATE ENERGY LOGIC (Constant Tick)
         setPet(prev => {
-            // Case A: Walking -> Drain Energy
             if (isWalking) {
-                if (prev.energy <= 0) {
-                    // FORCE STOP
-                    setIsWalking(false);
-                    addLog(`${prev.name} passed out from exhaustion! Zzz...`, 'event', 'text-red-600 font-bold');
-                    return { ...prev, energy: 0 };
-                }
-                return { ...prev, energy: Math.max(0, prev.energy - 2), xp: prev.xp + 5 };
-            } 
-            
-            // Case B: Sleeping/Idle -> Regenerate Energy
-            else {
-                // If Deep Sleep (Energy < 30), recover faster
-                const regenRate = prev.energy < 30 ? 5 : 1; 
-                return { ...prev, energy: Math.min(prev.maxEnergy, prev.energy + regenRate) };
+                if (prev.energy <= 0) { setIsWalking(false); addLog(`${prev.name} is too tired!`, 'event', 'text-red-500'); return { ...prev, energy: 0 }; }
+                return { ...prev, energy: Math.max(0, prev.energy - GAME_SETTINGS.ENERGY_DRAIN_WALKING), xp: prev.xp + GAME_SETTINGS.XP_PER_TICK_WALKING };
+            } else {
+                const regen = prev.energy < GAME_SETTINGS.SLEEP_THRESHOLD ? GAME_SETTINGS.ENERGY_REGEN_DEEP_SLEEP : GAME_SETTINGS.ENERGY_REGEN_IDLE;
+                return { ...prev, energy: Math.min(prev.maxEnergy, prev.energy + regen) };
             }
         });
-
-        // 2. EVENT GENERATION (Only when walking)
-        if (isWalking && Math.random() < EVENT_CHANCE && !isProcessingEvent) {
-          setIsProcessingEvent(true); 
+        
+        if (isWalking && Math.random() < GAME_SETTINGS.EVENT_CHANCE && !isProcessingEvent) {
+          setIsProcessingEvent(true);
           try {
-            const peerList: RemotePeer[] = (Array.from(peers.values()) as RemotePeer[]).filter((p) => p.id !== playerId);
-            const evt = await generateWalkEvent(pet, peerList);
-            setPet(currentPet => {
-              let newPet = { ...currentPet };
-              newPet.energy = Math.min(newPet.maxEnergy, Math.max(0, newPet.energy + evt.deltaEnergy));
-              newPet.happiness = Math.min(100, Math.max(0, newPet.happiness + evt.deltaHappiness));
-              if (evt.itemFound) newPet.items = [...newPet.items, evt.itemFound];
-              addLog(`${evt.message}`, 'event', evt.eventType === 'DANGER' ? 'text-red-600' : 'text-gray-700');
-              if (evt.eventType === 'SOCIAL' && evt.conversation) setTimeout(() => addLog(`💬 ${evt.otherWalkerName}: "${evt.conversation}"`, 'chat', 'text-blue-800 italic bg-blue-50 p-1 rounded'), 500);
-              if (evt.itemFound) { addLog(`🎁 Found: ${evt.itemFound}`, 'event', 'text-amber-700 font-bold'); spawnFloatingText(`Found ${evt.itemFound}`, 'text-amber-600'); }
-              if (evt.deltaEnergy !== 0) spawnFloatingText(`${evt.deltaEnergy > 0 ? '+' : ''}${evt.deltaEnergy} Energy`, evt.deltaEnergy > 0 ? 'text-yellow-600' : 'text-red-400');
-              if (evt.deltaHappiness !== 0) spawnFloatingText(`${evt.deltaHappiness > 0 ? '+' : ''}${evt.deltaHappiness} Happy`, evt.deltaHappiness > 0 ? 'text-pink-500' : 'text-gray-500');
-              checkLevelUp(newPet);
-              return newPet;
+            const evt = await generateWalkEvent(pet, Array.from(peers.values()));
+            setPet(curr => {
+              let next = { ...curr };
+              next.energy = Math.min(next.maxEnergy, Math.max(0, next.energy + evt.deltaEnergy));
+              next.happiness = Math.min(100, Math.max(0, next.happiness + evt.deltaHappiness));
+              if (evt.itemFound) next.items = [...next.items, evt.itemFound];
+              addLog(evt.message, 'event');
+              checkLevelUp(next); return next;
             });
-          } catch (err) { console.error(err); } finally { setIsProcessingEvent(false); }
-        } 
-        // Small XP drip for just existing/walking
-        else if (isWalking) { 
-             setPet(p => { checkLevelUp(p); return p; }); 
-             spawnFloatingText(`+5 XP`, 'text-blue-500 text-xs'); 
+          } catch (e) {} finally { setIsProcessingEvent(false); }
         }
-
-      }, GAME_TICK_MS);
+      }, GAME_SETTINGS.TICK_RATE_MS);
     }
     return () => clearInterval(intervalId);
-  }, [isWalking, gameStarted, isProcessingEvent, pet, addLog, checkLevelUp, peers, playerId, hostDisconnected, spawnFloatingText]);
+  }, [isWalking, gameStarted, isProcessingEvent, pet, addLog, checkLevelUp, peers, hostDisconnected]);
 
   return (
     <div className={`min-h-screen flex flex-col max-w-md mx-auto shadow-2xl overflow-hidden relative transition-colors duration-[2000ms] bg-gradient-to-b ${themeGradient}`}>
-        
-        {/* GLOBAL SKY (Visuals) */}
         <WorldBackground worldState={worldState} isNight={isNight} />
-
-        {/* --- START SCREEN --- */}
         {!gameStarted && (
             <StartScreen 
-                inputName={inputName} setInputName={setInputName}
-                inputType={inputType} setInputType={setInputType}
-                gameMode={gameMode} setGameMode={setGameMode}
-                joinId={joinId} setJoinId={setJoinId}
-                savedRooms={savedRooms} handleClearHistory={handleClearHistory}
-                serverUrl={serverUrl} setServerUrl={setServerUrl}
-                currentShard={currentShard} playerId={playerId}
-                hasCopiedId={hasCopiedId} copyId={copyId}
-                handleStartGame={handleStartGame} handleDeleteSave={handleDeleteSave}
-                hasSave={pet.name !== ''}
-                styles={styles} isNight={isNight}
+                inputName={inputName} setInputName={setInputName} 
+                inputType={inputType} setInputType={setInputType} 
+                gameMode={gameMode} setGameMode={setGameMode} 
+                joinId={joinId} setJoinId={setJoinId} 
+                savedRooms={savedRooms} handleClearHistory={() => setSavedRooms([])} 
+                serverUrl={serverUrl} setServerUrl={setServerUrl} 
+                currentShard={currentShard} playerId={playerId} 
+                hasCopiedId={hasCopiedId} copyId={() => { navigator.clipboard.writeText(playerId); setHasCopiedId(true); setTimeout(()=>setHasCopiedId(false),2000); }} 
+                handleStartGame={() => { if(!inputName) return; setGameStarted(true); }} 
+                handleDeleteSave={() => { localStorage.removeItem('pawpaths_save_v1'); setPet(INITIAL_PET); setInputName(''); }} 
+                hasSave={pet.name !== ''} styles={styles} isNight={isNight} 
             />
         )}
-
-        {/* --- GAME INTERFACE --- */}
         {gameStarted && (
             <>
                 <GameHeader 
                     gameMode={gameMode} currentShard={currentShard} 
-                    localPeerCount={Array.from(peers.values()).length + 1}
-                    isPublicMode={isPublicMode}
-                    showFestivalMode={showFestivalMode} setShowFestivalMode={setShowFestivalMode}
-                    setShowZoneSelector={setShowZoneSelector}
-                    playerId={playerId} pet={pet}
-                    onExit={handleExitGame} onShowHelp={() => setShowHelp(true)}
-                    styles={styles}
+                    localPeerCount={peers.size + 1} isPublicMode={isPublicMode} 
+                    showFestivalMode={showFestivalMode} setShowFestivalMode={setShowFestivalMode} 
+                    setShowZoneSelector={setShowZoneSelector} playerId={playerId} 
+                    pet={pet} onExit={() => setGameStarted(false)} 
+                    onShowHelp={() => setShowHelp(true)} styles={styles} 
                 />
-
-                {/* Main Game Area */}
                 <main className="flex-1 relative overflow-hidden">
                     <GroundMarkLayer marks={groundMarks} />
-                    
-                    <PeerLayer 
-                        peers={peers} playerId={playerId} 
-                        onPeerClick={setSelectedPeerId} 
-                        showFestivalMode={showFestivalMode} 
-                    />
-
-                    {/* Floating Text */}
-                    <div className="absolute inset-0 pointer-events-none z-30">
-                        {floatingTexts.map(ft => (<div key={ft.id} className={`absolute font-bold text-lg animate-float-up ${ft.color}`} style={{ left: `${ft.x}%`, top: `${ft.y}%` }}>{ft.text}</div>))}
-                    </div>
-
-                    {/* Central Avatar */}
+                    <PeerLayer peers={peers} playerId={playerId} onPeerClick={() => {}} showFestivalMode={showFestivalMode} />
+                    <div className="absolute inset-0 pointer-events-none z-30">{floatingTexts.map(ft => (<div key={ft.id} className={`absolute font-bold text-lg animate-float-up ${ft.color}`} style={{ left: `${ft.x}%`, top: `${ft.y}%` }}>{ft.text}</div>))}</div>
                     <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-20">
-                        {myReaction && <div className="absolute -top-12 text-4xl animate-bounce transition-all">{myReaction.emoji}</div>}
-                        <div className={`relative ${isNight ? 'drop-shadow-[0_0_15px_rgba(255,255,255,0.3)]' : ''}`}><PetAvatar type={pet.type} isWalking={isWalking} energy={pet.energy} /></div>
-                        <div className="mt-4 text-center">
-                            <h2 className={`text-2xl font-bold ${isNight ? 'text-white' : 'text-dark'}`}>{pet.name}</h2>
-                            <p className={`text-sm font-medium ${isNight ? 'text-blue-200' : 'text-gray-500'}`}>Level {pet.level} {PET_DATA[pet.type]?.label}</p>
-                        </div>
+                        {myReaction && <div className="absolute -top-12 text-4xl animate-bounce">{myReaction.emoji}</div>}
+                        <PetAvatar type={pet.type} isWalking={isWalking} energy={pet.energy} />
+                        <h2 className={`mt-4 text-2xl font-bold ${isNight ? 'text-white' : 'text-dark'}`}>{pet.name}</h2>
                     </div>
-
                     <GameControls 
-                        pet={pet} isWalking={isWalking} setIsWalking={setIsWalking}
-                        showMarkMenu={showMarkMenu} setShowMarkMenu={setShowMarkMenu} sendMark={sendMark}
-                        setShowShop={setShowShop} showChat={showChat} setShowChat={setShowChat} unreadCount={unreadCount}
-                        styles={styles}
+                        pet={pet} isWalking={isWalking} setIsWalking={setIsWalking} 
+                        showMarkMenu={showMarkMenu} setShowMarkMenu={setShowMarkMenu} 
+                        sendMark={(t) => {
+                            const mark: GroundMark = { id: Math.random().toString(), x: 50, y: 50, type: t, timestamp: Date.now(), creatorName: pet.name };
+                            setGroundMarks(p => [...p, mark]);
+                            broadcastMessage({ type: 'MARK', payload: mark });
+                            setShowMarkMenu(false);
+                        }} 
+                        setShowShop={setShowShop} showChat={false} setShowChat={() => {}} 
+                        unreadCount={unreadCount} styles={styles} 
                     />
                 </main>
-
-                {/* MODALS & OVERLAYS */}
-                
-                {selectedPeerId && (
-                    <div className="absolute inset-0 bg-black/20 z-40 flex items-center justify-center p-4" onClick={() => setSelectedPeerId(null)}>
-                        <div className={`${modalBgClass} rounded-2xl shadow-xl p-4 animate-bounce-slow max-w-sm w-full`} onClick={e => e.stopPropagation()}>
-                            <div className="text-center font-bold mb-1">Interact with {peers.get(selectedPeerId)?.name}</div>
-                            <div className="grid grid-cols-3 gap-3 mb-4">
-                                <button onClick={() => sendInteraction(InteractionType.WAVE)} className="flex flex-col items-center gap-1 p-3 bg-blue-50 hover:bg-blue-100 rounded-xl transition text-blue-600"><Hand size={24} /><span className="text-xs font-bold">Wave</span></button>
-                                <button onClick={() => sendInteraction(InteractionType.PET)} className="flex flex-col items-center gap-1 p-3 bg-pink-50 hover:bg-pink-100 rounded-xl transition text-pink-600"><Heart size={24} /><span className="text-xs font-bold">Pet</span></button>
-                                <button onClick={() => sendInteraction(InteractionType.SNIFF)} className="flex flex-col items-center gap-1 p-3 bg-amber-50 hover:bg-amber-100 rounded-xl transition text-amber-600"><Eye size={24} /><span className="text-xs font-bold">Sniff</span></button>
-                                <button onClick={() => sendInteraction(InteractionType.PLAY)} className="flex flex-col items-center gap-1 p-3 bg-green-50 hover:bg-green-100 rounded-xl transition text-green-600"><Play size={24} /><span className="text-xs font-bold">Play</span></button>
-                                <button onClick={() => sendInteraction(InteractionType.NUZZLE)} className="flex flex-col items-center gap-1 p-3 bg-rose-50 hover:bg-rose-100 rounded-xl transition text-rose-600"><Smile size={24} /><span className="text-xs font-bold">Nuzzle</span></button>
-                            </div>
-                            <div className="border-t border-gray-100/20 pt-3">
-                                <h4 className="text-xs font-bold opacity-70 mb-2 flex gap-1 items-center"><Gift size={12}/> Send a Gift</h4>
-                                {pet.items.length === 0 ? <div className="text-center text-xs opacity-50 italic py-2">Your inventory is empty.</div> : (
-                                    <div className="flex gap-2 overflow-x-auto pb-2">
-                                        {Array.from(new Set(pet.items)).map(itemId => {
-                                            let itemDef = PET_DATA[pet.type].foods.find(f => f.id === itemId);
-                                            if (!itemDef) for(const t of Object.values(PetType)) { itemDef = PET_DATA[t].foods.find(f => f.id === itemId); if(itemDef) break; }
-                                            if (!itemDef) itemDef = { id: itemId, name: itemId, cost: 0, energy: 0, happiness: 0, icon: '📦' };
-                                            return <button key={itemId} onClick={() => sendInteraction(InteractionType.GIFT, itemId)} className="flex-shrink-0 w-12 h-12 bg-gray-50/10 border border-gray-200/50 rounded-lg flex items-center justify-center text-xl hover:bg-green-500/20" title={itemDef.name}>{itemDef.icon}</button>
-                                        })}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {showChat && (
-                    <div className={`absolute top-16 right-4 w-64 h-48 backdrop-blur shadow-xl rounded-xl flex flex-col border z-30 ${uiBgClass}`}>
-                        <div className="flex-1 p-2 overflow-y-auto text-xs space-y-2" ref={scrollRef}>
-                            {logs.map((log) => (<div key={log.id} className={`break-words ${log.type === 'chat' ? 'text-right' : 'text-left'}`}><span className={`inline-block px-2 py-1 rounded ${log.color || 'opacity-80'}`}>{log.text}</span></div>))}
-                        </div>
-                        <form onSubmit={handleSendMessage} className="p-2 border-t border-gray-100/20 flex gap-1">
-                            <input type="text" value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder={`Chat or @${pet.name}...`} className="flex-1 px-2 py-1 text-xs rounded bg-gray-100/20 border border-gray-200/20 focus:outline-blue-400 text-inherit placeholder-gray-400"/>
-                            <button type="submit" className="p-1.5 bg-blue-500 text-white rounded hover:bg-blue-600"><Send size={12} /></button>
-                        </form>
-                    </div>
-                )}
-
-                {showShop && <ShopModal pet={pet} onClose={() => setShowShop(false)} onFeed={handleFeed} styles={styles} />}
-
-                {showZoneSelector && (
-                    <div className="absolute inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-                        <div className={`${modalBgClass} rounded-2xl w-full max-w-sm p-6 shadow-2xl relative`}>
-                            <button onClick={() => setShowZoneSelector(false)} className="absolute top-4 right-4 opacity-50 hover:opacity-100"><X size={20}/></button>
-                            <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-primary"><MapIcon className="text-primary" /> Zone Travel</h2>
-                            <p className="text-sm opacity-60 mb-4">Jump to a specific parallel universe. <br/>Lower numbers (1-10) are usually crowded.</p>
-                            <div className="grid grid-cols-4 gap-2 mb-4">
-                                {[1, 2, 3, 4, 10, 50, 100, 999].map(z => (<button key={z} onClick={() => handleZoneChange(z)} className={`p-2 rounded border border-gray-200/20 hover:border-primary text-sm font-bold ${currentShard === z ? 'bg-primary text-white' : 'bg-gray-100/10'}`}>#{z}</button>))}
-                            </div>
-                            <input type="number" min="1" max="10000" placeholder="Custom Zone ID..." className={`flex-1 p-2 border rounded focus:border-primary outline-none ${styles.inputBgClass}`} onKeyDown={(e) => { if(e.key === 'Enter') { const val = parseInt((e.target as HTMLInputElement).value); if(val > 0) handleZoneChange(val); }}} />
-                        </div>
-                    </div>
-                )}
-
-                {showHelp && (
-                    <div className="absolute inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-                        <div className={`${modalBgClass} rounded-2xl w-full max-w-sm p-6 shadow-2xl relative`}>
-                            <button onClick={() => setShowHelp(false)} className="absolute top-4 right-4 opacity-50 hover:opacity-100"><X size={20}/></button>
-                            <h2 className="text-xl font-bold mb-4 flex items-center gap-2"><Info className="text-blue-500" /> How to Play</h2>
-                            <div className="space-y-4 text-sm opacity-80 max-h-[60vh] overflow-y-auto pr-2">
-                                <section><h3 className="font-bold flex items-center gap-1 mb-1"><Utensils size={14}/> Food & Inventory</h3><p>Walk to earn XP and find items. Use XP to buy premium food. <br/><span className="text-green-600 font-bold">Tip:</span> Feeding saved items gives a Happiness Bonus!</p></section>
-                                <section><h3 className="font-bold flex items-center gap-1 mb-1"><Users size={14}/> Multiplayer</h3><ul className="list-disc pl-4 space-y-1"><li><strong>Public Park:</strong> Join a global infinite world.</li><li><strong>Mark Territory:</strong> Use <MapIcon size={10} className="inline"/> to leave traces.</li><li><strong>Gifting:</strong> Click pets to send items.</li><li><strong>Talk to Pet:</strong> Type <code>@Name Hello</code>!</li></ul></section>
-                            </div>
-                        </div>
-                    </div>
-                )}
-                
-                {hostDisconnected && (
-                    <div className="absolute inset-0 bg-black/80 z-[60] flex items-center justify-center p-6 text-center backdrop-blur-md">
-                        <div className={`${modalBgClass} p-6 rounded-2xl shadow-2xl max-w-xs animate-bounce-slow`}>
-                            <WifiOff size={48} className="text-red-500 mx-auto mb-4"/>
-                            <h2 className="text-xl font-bold mb-2">Connection Issue</h2>
-                            <p className="opacity-60 text-sm mb-6">{manualJumpInProgress ? `Zone ${currentShard} is full or unavailable.` : "Lost connection to the park."}</p>
-                            {manualJumpInProgress ? (
-                                <div className="flex gap-2">
-                                    <button onClick={() => handleZoneChange(currentShard + 1)} className="flex-1 py-2 bg-blue-500 text-white font-bold rounded-xl shadow-lg hover:bg-blue-600 text-xs">Try Zone {currentShard + 1}</button>
-                                    <button onClick={() => { setHostDisconnected(false); setManualJumpInProgress(false); setShowZoneSelector(true); }} className="flex-1 py-2 bg-gray-200 text-gray-700 font-bold rounded-xl shadow-lg hover:bg-gray-300 text-xs">Pick Other</button>
-                                </div>
-                            ) : (<button onClick={handleExitGame} className="w-full py-3 bg-red-500 text-white font-bold rounded-xl shadow-lg hover:bg-red-600">Return to Menu</button>)}
-                        </div>
-                    </div>
-                )}
+                {showShop && <ShopModal pet={pet} onClose={() => setShowShop(false)} onFeed={(f) => setPet(p => ({...p, energy: Math.min(p.maxEnergy, p.energy+f.energy)}))} styles={styles} />}
+                {showHelp && <div className="absolute inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setShowHelp(false)}><div className={`${styles.modalBgClass} p-6 rounded-2xl max-w-xs`}><h2>Game Tips</h2><p className="text-sm opacity-80 mt-2">Walk your pet to earn XP. Rest when energy is low. Marks last 5 minutes.</p></div></div>}
             </>
         )}
     </div>

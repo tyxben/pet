@@ -3,10 +3,10 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { Pet, RemotePeer } from '../types';
 import { PET_DATA } from '../petData';
 
-const apiKey = process.env.API_KEY || ''; 
-const ai = new GoogleGenAI({ apiKey });
+// Always use the API key directly from environment variables and initialize client.
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
-// Schema for the generated event
+// Schema for the generated event. Note: Type.OBJECT must not be empty.
 const eventSchema = {
   type: Type.OBJECT,
   properties: {
@@ -29,25 +29,23 @@ const eventSchema = {
     },
     itemFound: {
       type: Type.STRING,
-      description: "Name of an item found, if any. Null if none.",
-      nullable: true
+      description: "Name of an item found, if any. Leave empty or omit if none."
     },
     otherWalkerName: {
       type: Type.STRING,
-      description: "Name of the other person/pet met, if SOCIAL event. Null otherwise.",
-      nullable: true
+      description: "Name of the other person/pet met, if SOCIAL event. Leave empty or omit otherwise."
     },
     conversation: {
       type: Type.STRING,
-      description: "A short greeting from the other walker, if SOCIAL event. Null otherwise.",
-      nullable: true
+      description: "A short greeting from the other walker, if SOCIAL event. Leave empty or omit otherwise."
     }
   },
   required: ["eventType", "message", "deltaEnergy", "deltaHappiness"],
 };
 
 export const chatWithPet = async (pet: Pet, userMessage: string): Promise<string> => {
-    if (!apiKey) return "...";
+    // Check for presence of API key before making a request.
+    if (!process.env.API_KEY) return "...";
 
     const config = PET_DATA[pet.type];
     const traits = config ? config.personality.join(', ') : 'cute';
@@ -70,9 +68,11 @@ export const chatWithPet = async (pet: Pet, userMessage: string): Promise<string
 
     try {
         const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+            // Use gemini-3-flash-preview for general text and simple Q&A tasks.
+            model: 'gemini-3-flash-preview',
             contents: [{ parts: [{ text: prompt }] }],
         });
+        // Access .text property directly (not a method).
         return response.text ? response.text.trim() : "...";
     } catch (e) {
         // Silent fail for chat is better than crashing
@@ -85,10 +85,7 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
   const realPeer = nearbyPeers.find(p => p.isWalking);
   const forceSocial = realPeer && Math.random() < 0.6; // 60% chance to meet a real peer if available
 
-  // 1. Hybrid Event Logic (Local Config)
-  // If we aren't forced into a social interaction with a real player, 
-  // we have a 50% chance to pick a pre-written event from the config.
-  // This saves API tokens and allows for specific character moments.
+  // Hybrid Event Logic (Local Config)
   const config = PET_DATA[pet.type];
   if (!forceSocial && config && config.randomEvents && config.randomEvents.length > 0 && Math.random() < 0.5) {
       const randomIndex = Math.floor(Math.random() * config.randomEvents.length);
@@ -105,8 +102,8 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
       };
   }
 
-  // 2. Fallback to Simple Flavor if no API Key
-  if (!apiKey) {
+  // Fallback to Simple Flavor if no API Key is provided.
+  if (!process.env.API_KEY) {
     return {
       eventType: 'FLAVOR',
       message: `${pet.name} sniffs a flower enthusiastically. 🌸`,
@@ -115,7 +112,7 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
     };
   }
 
-  // 3. API Generation
+  // API Generation
   const preferredFoods = config ? config.foods.map(f => f.id).join(', ') : 'treats';
   const traits = config ? config.personality.join(', ') : 'cute';
 
@@ -161,7 +158,8 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      // Use gemini-3-flash-preview for general text and complex event generation.
+      model: 'gemini-3-flash-preview',
       contents: [{ parts: [{ text: prompt }] }],
       config: {
         responseMimeType: "application/json",
@@ -169,8 +167,9 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
       },
     });
 
+    // Extract text and parse JSON from the response.
     if (response.text) {
-      return JSON.parse(response.text);
+      return JSON.parse(response.text.trim());
     }
     throw new Error("No text in response");
   } catch (error) {

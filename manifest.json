@@ -1,0 +1,21 @@
+{
+  "name": "PawPaths: Cozy Pet Walker",
+  "short_name": "PawPaths",
+  "description": "Walk your virtual pet and meet friends in the park.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#F3E9D2",
+  "theme_color": "#88D498",
+  "icons": [
+    {
+      "src": "https://lucide.dev/api/icons/footprints?size=192&color=88D498",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "https://lucide.dev/api/icons/footprints?size=512&color=88D498",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ]
+}

@@ -2,8 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PawPaths</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>PawPaths | Cozy Pet Walker</title>
+    
+    <!-- PWA & Theme -->
+    <meta name="theme-color" content="#88D498" />
+    <link rel="manifest" href="manifest.json" />
+    <link rel="icon" href="https://lucide.dev/api/icons/footprints?color=88D498" />
+    
+    <!-- Social Meta Tags (Open Graph) -->
+    <meta property="og:title" content="PawPaths: Cozy Pet Walker" />
+    <meta property="og:description" content="A cozy idle pet simulator with AI-driven interactions and P2P multiplayer." />
+    <meta property="og:type" content="website" />
+    
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
       tailwind.config = {
@@ -62,6 +73,8 @@
       body {
         font-family: 'Quicksand', sans-serif;
         background-color: #F3E9D2;
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
       }
       /* Custom Scrollbar */
       ::-webkit-scrollbar {

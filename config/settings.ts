@@ -1,0 +1,29 @@
+
+export const GAME_SETTINGS = {
+  // 核心循环
+  TICK_RATE_MS: 3000,
+  
+  // 能量管理
+  ENERGY_DRAIN_WALKING: 2,
+  ENERGY_REGEN_IDLE: 1,
+  ENERGY_REGEN_DEEP_SLEEP: 5,
+  SLEEP_THRESHOLD: 30, // 低于此数值必须睡觉
+  
+  // 经验值
+  XP_PER_TICK_WALKING: 5,
+  XP_LEVEL_UP_MULTIPLIER: 1.5,
+  
+  // 随机事件
+  EVENT_CHANCE: 0.35,
+  GEMINI_MODEL: 'gemini-2.5-flash',
+  
+  // 联机设置
+  MAX_PEERS_PER_ZONE: 8,
+  MARK_TTL_MS: 1000 * 60 * 5, // 地图标记 5 分钟消失
+  HEARTBEAT_INTERVAL: 1000,
+  PEER_TIMEOUT_MS: 15000,
+  
+  // 视觉效果
+  FLOATING_TEXT_DURATION: 1500,
+  REACTION_DURATION: 3000
+};
