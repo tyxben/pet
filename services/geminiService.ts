@@ -3,8 +3,10 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { Pet, RemotePeer } from '../types';
 import { PET_DATA } from '../petData';
 
-// Always use the API key directly from environment variables and initialize client.
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+// Use Vite's standard environment variable access (VITE_ prefix required for client-side)
+// Note: This API key is client-side only. Use Gemini's API key restrictions for security.
+const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
+const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
 // Schema for the generated event. Note: Type.OBJECT must not be empty.
 const eventSchema = {
@@ -45,7 +47,7 @@ const eventSchema = {
 
 export const chatWithPet = async (pet: Pet, userMessage: string): Promise<string> => {
     // Check for presence of API key before making a request.
-    if (!process.env.API_KEY) return "...";
+    if (!ai) return "...";
 
     const config = PET_DATA[pet.type];
     const traits = config ? config.personality.join(', ') : 'cute';
@@ -103,7 +105,7 @@ export const generateWalkEvent = async (pet: Pet, nearbyPeers: RemotePeer[] = []
   }
 
   // Fallback to Simple Flavor if no API Key is provided.
-  if (!process.env.API_KEY) {
+  if (!ai) {
     return {
       eventType: 'FLAVOR',
       message: `${pet.name} sniffs a flower enthusiastically. 🌸`,

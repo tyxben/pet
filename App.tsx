@@ -1,7 +1,8 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Pet, PetType, LogEntry, RemotePeer, NetworkMessage, GameMode, InteractionType, GroundMark } from './types';
+import { Pet, PetType, LogEntry, RemotePeer, NetworkMessage, GameMode, GroundMark } from './types';
 import { generateWalkEvent } from './services/geminiService';
+import { savePetData, loadPetData, hasSave, deleteSave } from './services/storageService';
 import { PetAvatar } from './components/PetAvatar';
 import { PET_DATA } from './petData';
 import Peer, { DataConnection } from 'peerjs';
@@ -43,7 +44,7 @@ interface FloatingText {
 
 export default function App() {
   const { themeGradient, worldState, isNight, styles } = useEnvironment();
-  
+
   const [pet, setPet] = useState<Pet>(INITIAL_PET);
   const [isWalking, setIsWalking] = useState(false);
   const [gameStarted, setGameStarted] = useState(false);
@@ -53,9 +54,9 @@ export default function App() {
   const [playerId] = useState(() => Math.random().toString(36).substring(2, 9));
   const [peers, setPeers] = useState<Map<string, RemotePeer>>(new Map());
   const [groundMarks, setGroundMarks] = useState<GroundMark[]>([]);
-  
+  const [saveExists, setSaveExists] = useState(() => hasSave());
+
   // Interaction states
-  const [myReaction, setMyReaction] = useState<{emoji: string, timestamp: number} | null>(null);
   const [showShop, setShowShop] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showMarkMenu, setShowMarkMenu] = useState(false);
@@ -78,6 +79,43 @@ export default function App() {
   useEffect(() => { petRef.current = pet; }, [pet]);
   useEffect(() => { isWalkingRef.current = isWalking; }, [isWalking]);
   useEffect(() => { peersRef.current = peers; }, [peers]);
+
+  // Auto-save pet data when it changes (only if game is started)
+  useEffect(() => {
+    if (gameStarted && pet.name) {
+      savePetData(pet);
+      setSaveExists(true);
+    }
+  }, [pet, gameStarted]);
+
+  // Handle continuing from saved game
+  const handleContinueGame = useCallback(() => {
+    const savedPet = loadPetData();
+    if (savedPet) {
+      setPet(savedPet);
+      setInputName(savedPet.name);
+      setInputType(savedPet.type);
+      setGameStarted(true);
+    }
+  }, []);
+
+  // Handle starting a new game
+  const handleStartGame = useCallback(() => {
+    if (inputName) {
+      setPet({
+        ...INITIAL_PET,
+        name: inputName,
+        type: inputType,
+      });
+      setGameStarted(true);
+    }
+  }, [inputName, inputType]);
+
+  // Handle deleting save
+  const handleDeleteSave = useCallback(() => {
+    deleteSave();
+    setSaveExists(false);
+  }, []);
 
   const addLog = useCallback((text: string, type: LogEntry['type'] = 'info') => {
     setLogs(prev => [...prev.slice(-19), { id: Math.random().toString(), text, type }]);
@@ -118,7 +156,7 @@ export default function App() {
         channelRef.current.onmessage = (e) => onReceiveData(e.data);
         return () => channelRef.current?.close();
     } else {
-        const peer = new Peer(gameMode === GameMode.ONLINE_HOST ? playerId : undefined);
+        const peer = gameMode === GameMode.ONLINE_HOST ? new Peer(playerId) : new Peer();
         peer.on('open', () => {
             if (gameMode === GameMode.ONLINE_JOIN && joinId) {
                 const conn = peer.connect(joinId);
@@ -194,18 +232,19 @@ export default function App() {
     <div className={`min-h-screen flex flex-col max-w-md mx-auto shadow-2xl overflow-hidden relative transition-colors duration-1000 bg-gradient-to-b ${themeGradient}`}>
         <WorldBackground worldState={worldState} isNight={isNight} />
         {!gameStarted ? (
-            <StartScreen 
-                inputName={inputName} setInputName={setInputName} 
-                inputType={inputType} setInputType={setInputType} 
-                gameMode={gameMode} setGameMode={setGameMode} 
-                joinId={joinId} setJoinId={setJoinId} 
-                savedRooms={[]} handleClearHistory={() => {}} 
-                serverUrl="" setServerUrl={() => {}} 
-                currentShard={1} playerId={playerId} 
-                hasCopiedId={false} copyId={() => navigator.clipboard.writeText(playerId)} 
-                handleStartGame={() => { if(inputName) setGameStarted(true); }} 
-                handleDeleteSave={() => {}} hasSave={false} 
-                styles={styles} isNight={isNight} 
+            <StartScreen
+                inputName={inputName} setInputName={setInputName}
+                inputType={inputType} setInputType={setInputType}
+                gameMode={gameMode} setGameMode={setGameMode}
+                joinId={joinId} setJoinId={setJoinId}
+                savedRooms={[]} handleClearHistory={() => {}}
+                serverUrl="" setServerUrl={() => {}}
+                currentShard={1} playerId={playerId}
+                hasCopiedId={false} copyId={() => navigator.clipboard.writeText(playerId)}
+                handleStartGame={handleStartGame}
+                handleContinueGame={handleContinueGame}
+                handleDeleteSave={handleDeleteSave} hasSave={saveExists}
+                styles={styles} isNight={isNight}
             />
         ) : (
             <>

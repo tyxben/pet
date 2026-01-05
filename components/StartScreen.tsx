@@ -22,6 +22,7 @@ interface StartScreenProps {
     hasCopiedId: boolean;
     copyId: () => void;
     handleStartGame: () => void;
+    handleContinueGame?: () => void;
     handleDeleteSave: () => void;
     hasSave: boolean;
     styles: {
@@ -40,7 +41,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     serverUrl, setServerUrl,
     currentShard, playerId,
     hasCopiedId, copyId,
-    handleStartGame, handleDeleteSave, hasSave,
+    handleStartGame, handleContinueGame, handleDeleteSave, hasSave,
     styles, isNight
 }) => {
     const { modalBgClass, inputBgClass } = styles;
@@ -253,12 +254,20 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         )}
                     </div>
 
-                    <button 
+                    {hasSave && handleContinueGame && (
+                        <button
+                            onClick={handleContinueGame}
+                            className="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-4 rounded-xl shadow-lg transform transition active:scale-95 mt-2"
+                        >
+                            Continue Adventure
+                        </button>
+                    )}
+                    <button
                         onClick={handleStartGame}
                         disabled={!inputName || (gameMode === GameMode.ONLINE_JOIN && !joinId)}
                         className="w-full bg-primary hover:bg-green-500 text-white font-bold py-4 rounded-xl shadow-lg transform transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed mt-2"
                     >
-                        {gameMode === GameMode.ONLINE_JOIN ? 'Connect & Play' : 'Start Adventure'}
+                        {hasSave ? 'New Adventure' : (gameMode === GameMode.ONLINE_JOIN ? 'Connect & Play' : 'Start Adventure')}
                     </button>
                 </div>
             </div>
